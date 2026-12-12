@@ -4,26 +4,28 @@ import {
   AlertTriangle,
   Bell,
   Info,
-  Menu,
+  PanelLeft,
   Search,
   TrendingUp,
   X,
 } from 'lucide-react';
-import { COMMODITIES, MARKETS, NAV_ITEMS } from '../../data/demoData';
-import { AlertItem, Commodity, Market, NavPageId } from '../../types/market';
-import { formatINR } from '../../utils/formatters';
-import { getModalPrice } from '../../utils/marketCalculations';
-import { DemoBadge } from '../common/DemoBadge';
+import { AgriPulseLogo } from '@/components/common/BrandAssets';
+import { DemoBadge } from '@/components/common/DemoBadge';
+import { COMMODITIES, MARKETS, NAV_ITEMS } from '@/data/demoData';
+import { AlertItem, Commodity, Market, NavPageId } from '@/types/market';
+import { formatINR } from '@/utils/formatters';
+import { getModalPrice } from '@/utils/marketCalculations';
 
 interface HeaderProps {
   activePage: NavPageId;
   commodity: Commodity;
   market: Market;
   alerts: AlertItem[];
+  sidebarOpen: boolean;
+  onToggleSidebar: () => void;
   onChangeCommodity: (c: Commodity) => void;
   onChangeMarket: (m: Market) => void;
   onSelectSearchMatch: (c: Commodity, m: Market) => void;
-  onOpenMobileDrawer: () => void;
 }
 
 interface SearchEntry {
@@ -38,10 +40,11 @@ export const Header: React.FC<HeaderProps> = ({
   commodity,
   market,
   alerts,
+  sidebarOpen,
+  onToggleSidebar,
   onChangeCommodity,
   onChangeMarket,
   onSelectSearchMatch,
-  onOpenMobileDrawer,
 }) => {
   const prefersReduced = useReducedMotion();
   const [query, setQuery] = useState('');
@@ -149,23 +152,32 @@ export const Header: React.FC<HeaderProps> = ({
   };
 
   return (
-    <header className="sticky top-0 z-20 border-b border-[#192C22]/8 bg-white/95 backdrop-blur-md">
-      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+    <header className="glass-light sticky top-0 z-20 border-b border-[#192C22]/8">
+      <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
         <div className="flex min-w-0 items-center gap-3">
           <button
             type="button"
-            onClick={onOpenMobileDrawer}
-            aria-label="Open navigation menu"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#192C22]/10 bg-[#F7F9F5] text-[#192C22] hover:bg-[#FFF8ED] lg:hidden"
+            onClick={onToggleSidebar}
+            aria-label={sidebarOpen ? 'Hide sidebar navigation' : 'Show sidebar navigation'}
+            aria-expanded={sidebarOpen}
+            title={sidebarOpen ? 'Switch to floating dock' : 'Open full sidebar'}
+            className="glass-warm flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full text-[#174D35] hover:bg-white focus-visible:outline-2 focus-visible:outline-[#174D35]"
           >
-            <Menu className="h-5 w-5" />
+            <PanelLeft className="h-4.5 w-4.5" />
           </button>
+
+          {!sidebarOpen && (
+            <div className="hidden sm:block">
+              <AgriPulseLogo />
+            </div>
+          )}
+
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="truncate text-base font-bold text-[#192C22] sm:text-lg">
                 {pageTitle}
               </h1>
-              <DemoBadge compact className="hidden sm:inline-flex" />
+              <DemoBadge compact className="hidden md:inline-flex" />
             </div>
           </div>
         </div>
@@ -180,7 +192,7 @@ export const Header: React.FC<HeaderProps> = ({
               Search crop, market or modal price
             </label>
             <Search
-              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#65756B]"
+              className="pointer-events-none absolute left-3 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-[#65756B]"
               aria-hidden="true"
             />
             <input
@@ -197,7 +209,7 @@ export const Header: React.FC<HeaderProps> = ({
               aria-expanded={searchOpen}
               aria-autocomplete="list"
               aria-controls="global-search-results"
-              className="h-10 w-full rounded-full border border-[#192C22]/12 bg-[#F7F9F5] pl-9 pr-3 text-xs text-[#192C22] placeholder:text-[#65756B] focus:border-[#174D35] focus:bg-white focus:outline-none"
+              className="glass-light h-10 w-full rounded-full pl-9 pr-3 text-xs text-[#192C22] placeholder:text-[#65756B] focus:border-[#174D35] focus:bg-white focus:outline-none"
             />
 
             <AnimatePresence>
@@ -209,7 +221,7 @@ export const Header: React.FC<HeaderProps> = ({
                   animate={{ opacity: 1, y: 0 }}
                   exit={prefersReduced ? undefined : { opacity: 0, y: 4 }}
                   transition={{ duration: 0.16 }}
-                  className="absolute right-0 left-0 top-full z-40 mt-1.5 overflow-hidden rounded-2xl border border-[#192C22]/10 bg-white shadow-xl"
+                  className="glass-light absolute right-0 left-0 top-full z-40 mt-1.5 overflow-hidden rounded-2xl bg-white/95 shadow-xl"
                 >
                   {filteredEntries.length === 0 ? (
                     <div className="px-4 py-3 text-xs text-[#65756B]">
@@ -230,7 +242,7 @@ export const Header: React.FC<HeaderProps> = ({
                               className={`flex w-full items-center justify-between px-3.5 py-2.5 text-left text-xs ${
                                 isHighlighted
                                   ? 'bg-[#FFF8ED] text-[#192C22]'
-                                  : 'hover:bg-[#F7F9F5]'
+                                  : 'hover:bg-[#F5F8F5]'
                               }`}
                             >
                               <span className="font-medium text-[#192C22]">
@@ -261,7 +273,7 @@ export const Header: React.FC<HeaderProps> = ({
               id="header-commodity"
               value={commodity}
               onChange={(e) => onChangeCommodity(e.target.value as Commodity)}
-              className="h-10 cursor-pointer rounded-full border border-[#192C22]/12 bg-[#FFF8ED] px-3.5 text-xs font-semibold text-[#192C22] focus:border-[#174D35] focus:outline-none"
+              className="glass-warm h-10 cursor-pointer rounded-full px-3.5 text-xs font-semibold text-[#192C22] focus:border-[#174D35] focus:outline-none"
             >
               {COMMODITIES.map((c) => (
                 <option key={c} value={c}>
@@ -277,7 +289,7 @@ export const Header: React.FC<HeaderProps> = ({
               id="header-market"
               value={market}
               onChange={(e) => onChangeMarket(e.target.value as Market)}
-              className="h-10 cursor-pointer rounded-full border border-[#192C22]/12 bg-[#F7F9F5] px-3.5 text-xs font-semibold text-[#192C22] focus:border-[#174D35] focus:outline-none"
+              className="glass-light h-10 cursor-pointer rounded-full px-3.5 text-xs font-semibold text-[#192C22] focus:border-[#174D35] focus:outline-none"
             >
               {MARKETS.map((m) => (
                 <option key={m} value={m}>
@@ -294,7 +306,7 @@ export const Header: React.FC<HeaderProps> = ({
               onClick={() => setAlertsOpen((o) => !o)}
               aria-label={`Notifications (${visibleAlerts.length} active)`}
               aria-expanded={alertsOpen}
-              className="relative flex h-10 w-10 items-center justify-center rounded-full border border-[#192C22]/10 bg-[#FFF8ED] text-[#192C22] hover:bg-[#FFE2AD]/60 focus-visible:outline-2 focus-visible:outline-[#174D35]"
+              className="glass-warm relative flex h-10 w-10 cursor-pointer items-center justify-center rounded-full text-[#192C22] hover:bg-white focus-visible:outline-2 focus-visible:outline-[#174D35]"
             >
               <Bell className="h-4.5 w-4.5" strokeWidth={1.85} />
               {visibleAlerts.length > 0 && (
@@ -313,7 +325,7 @@ export const Header: React.FC<HeaderProps> = ({
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={prefersReduced ? undefined : { opacity: 0, y: 6, scale: 0.98 }}
                   transition={{ duration: 0.18 }}
-                  className="absolute right-0 top-full z-40 mt-2 w-80 max-w-[90vw] rounded-2xl border border-[#192C22]/10 bg-white p-3 shadow-xl"
+                  className="glass-light absolute right-0 top-full z-40 mt-2 w-80 max-w-[90vw] rounded-2xl bg-white/95 p-3 shadow-xl"
                 >
                   <div className="mb-2 flex items-center justify-between px-1">
                     <span className="text-xs font-bold text-[#192C22]">
@@ -323,13 +335,13 @@ export const Header: React.FC<HeaderProps> = ({
                       type="button"
                       onClick={() => setAlertsOpen(false)}
                       aria-label="Close notifications"
-                      className="rounded-full p-1 text-[#65756B] hover:bg-[#F7F9F5] hover:text-[#192C22]"
+                      className="rounded-full p-1 text-[#65756B] hover:bg-[#F5F8F5] hover:text-[#192C22]"
                     >
                       <X className="h-3.5 w-3.5" />
                     </button>
                   </div>
                   {visibleAlerts.length === 0 ? (
-                    <p className="rounded-xl bg-[#F7F9F5] p-3 text-xs text-[#65756B]">
+                    <p className="rounded-xl bg-[#F5F8F5] p-3 text-xs text-[#65756B]">
                       All alerts dismissed for {commodity} in {market}.
                     </p>
                   ) : (
@@ -337,7 +349,7 @@ export const Header: React.FC<HeaderProps> = ({
                       {visibleAlerts.map((alert) => (
                         <li
                           key={alert.id}
-                          className="flex items-start justify-between gap-2 rounded-xl border border-[#192C22]/8 bg-[#F7F9F5]/75 p-2.5"
+                          className="flex items-start justify-between gap-2 rounded-xl border border-[#192C22]/8 bg-[#F5F8F5]/80 p-2.5"
                         >
                           <div className="flex items-start gap-2">
                             {alert.severity === 'danger' ? (
@@ -387,7 +399,7 @@ export const Header: React.FC<HeaderProps> = ({
       </div>
 
       {/* Mobile Demo Banner */}
-      <div className="flex justify-center border-t border-[#192C22]/6 bg-[#FFF8ED]/70 px-3 py-1 sm:hidden">
+      <div className="flex justify-center border-t border-[#192C22]/6 bg-[#FFF8ED]/75 px-3 py-1 md:hidden">
         <DemoBadge compact />
       </div>
     </header>
