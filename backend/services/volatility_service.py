@@ -167,73 +167,138 @@ def get_model_comparison() -> list[dict[str, Any]]:
     return enriched
 
 
+def _arima_110(prices: list[float], days: int) -> list[float]:
+    """ARIMA(1,1,0) without drift, estimated by conditional least squares."""
+    diff = [b - a for a, b in zip(prices, prices[1:])]
+    denominator = math.fsum(x*x for x in diff[:-1])
+    numerator = math.fsum(a*b for a, b in zip(diff, diff[1:]))
+    # Constrain the AR coefficient to keep the differenced process stable.
+    phi = max(-0.999, min(0.999, numerator / denominator)) if denominator else 0.0
+    level, change = prices[-1], diff[-1]
+    result = []
+    for _ in range(days):
+        change *= phi
+        level += change
+        result.append(level)
+    return result
+
+
+def _lag_forest(prices: list[float], days: int) -> list[float]:
+    """Bootstrap CART regression trees with random feature subsets at each split."""
+    from random import Random
+
+    rng = Random(42)
+    # Bound training cost for large CSVs. Each row ends with its target.
+    samples = [tuple(prices[i-7:i+1]) for i in range(7, len(prices))]
+
+    def grow(rows, depth):
+        n = len(rows)
+        total = math.fsum(row[7] for row in rows)
+        mean = total / n
+        if depth >= 9 or n < 4:
+            return mean
+        best_gain, split = 0.0, None
+        for feature in rng.sample(range(7), 3):
+            ordered = sorted(rows, key=lambda row: row[feature])
+            left_sum = 0.0
+            for i, row in enumerate(ordered[:-1], 1):
+                left_sum += row[7]
+                if i < 2 or n-i < 2 or row[feature] == ordered[i][feature]:
+                    continue
+                # Reduction in squared error for a split after sorted row i.
+                gain = (left_sum - i*mean)**2 * n / (i*(n-i))
+                if gain > best_gain:
+                    best_gain = gain
+                    split = (feature, row[feature])
+        if split is None:
+            return mean
+        feature, threshold = split
+        left, right = [], []
+        for row in rows:
+            (left if row[feature] <= threshold else right).append(row)
+        return feature, threshold, grow(left, depth+1), grow(right, depth+1)
+
+    def predict(tree, features):
+        while isinstance(tree, tuple):
+            index, threshold, left, right = tree
+            tree = left if features[index] <= threshold else right
+        return tree
+
+    trees = [grow(rng.choices(samples, k=min(512, len(samples))), 0) for _ in range(64)]
+    window = prices[-7:]
+    result = []
+    for _ in range(days):
+        value = math.fsum(predict(tree, window) for tree in trees) / len(trees)
+        result.append(value)
+        window = window[1:] + [value]
+    return result
+
+
+def _imported_prices(history, days, model):
+    from services.forecasting_service import _predict_from_history
+
+    if model not in ("ARIMA", "RandomForest"):
+        return _predict_from_history(history, days, model)
+    prices = [row["modal_price"] for row in history]
+    estimator = _arima_110 if model == "ARIMA" else _lag_forest
+    try:
+        values = estimator(prices, days)
+    except (ArithmeticError, ValueError) as exc:
+        raise ValueError(f"{model} could not fit this price history.") from exc
+    if not all(math.isfinite(v) and v > 0 for v in values):
+        raise ValueError(f"{model} produced invalid prices for this series.")
+    return [round(float(v), 2) for v in values]
+
+
 def forecast_imported_dataset(
-    dataset_id: str,
-    commodity: str,
-    market: str,
-    days: int = 7,
-    model: str = "MA7",
+    dataset_id: str, commodity: str, market: str, days: int = 7, model: str = "MA7"
 ) -> dict[str, Any]:
-    if days < 1 or days > 7:
-        raise ValueError("Choose 1 to 7 days.")
-    records = get_dataset_records(dataset_id, commodity=commodity, market=market)
-    if len(records) < 8:
-        raise ValueError(
-            f"Insufficient history for {commodity} in {market}: found {len(records)} rows, need at least 8 chronological rows."
-        )
-
-    prices = [float(r["modal_price_inr_per_q"]) for r in records]
-    dates = [r["date"] for r in records]
-
-    # Chronological held-out evaluation on last min(5, len // 4) points
-    holdout_n = min(5, max(2, len(prices) // 4))
-    train_p = prices[:-holdout_n]
-    test_p = prices[-holdout_n:]
-
-    naive_errs = [abs(train_p[-1] - actual) for actual in test_p]
-    ma7_val = sum(train_p[-7:]) / len(train_p[-7:])
-    ma7_errs = [abs(ma7_val - actual) for actual in test_p]
-
-    naive_mae = sum(naive_errs) / len(naive_errs)
-    naive_rmse = math.sqrt(sum(e ** 2 for e in naive_errs) / len(naive_errs))
-    ma7_mae = sum(ma7_errs) / len(ma7_errs)
-    ma7_rmse = math.sqrt(sum(e ** 2 for e in ma7_errs) / len(ma7_errs))
-
-    if model == "Naive":
-        pred_val = prices[-1]
-        mae, rmse = naive_mae, naive_rmse
-    elif model == "MA7":
-        pred_val = sum(prices[-7:]) / len(prices[-7:])
-        mae, rmse = ma7_mae, ma7_rmse
-    else:
-        raise ValueError("Imported datasets support Naive and MA7 models.")
-
     from datetime import date, timedelta
+    from statistics import median
+    from services.forecasting_service import _calc_metrics
 
-    last_dt = date.fromisoformat(dates[-1])
-    fc_dates = [(last_dt + timedelta(days=i)).isoformat() for i in range(1, days + 1)]
-    fc_prices = [round(pred_val, 2) for _ in range(days)]
-
-    improvement = ((naive_mae - mae) / naive_mae) * 100.0 if naive_mae > 0 else 0.0
-
-    return {
-        "dataset_id": dataset_id,
-        "commodity": commodity,
-        "market": market,
-        "model": model,
-        "as_of": dates[-1],
-        "dates": fc_dates,
-        "predicted_prices": fc_prices,
-        "unit": "INR/quintal",
-        "interval95": None,
-        "historical": False,
-        "uses_arrivals": False,
-        "evaluation": {
-            "N": holdout_n,
-            "MAE": round(mae, 2),
-            "RMSE": round(rmse, 2),
-            "naive_MAE": round(naive_mae, 2),
-            "naive_RMSE": round(naive_rmse, 2),
-            "improvement_pct": round(improvement, 2),
-        },
+    if not 1 <= days <= 14:
+        raise ValueError("Choose 1 to 14 days.")
+    records = get_dataset_records(dataset_id, commodity=commodity, market=market)
+    # Multiple varieties may be reported for one market on the same date.
+    daily = {}
+    for row in records:
+        daily.setdefault(row["date"], []).append(row["modal_price_inr_per_q"])
+    history = [{"date": dt, "modal_price": median(daily[dt])} for dt in sorted(daily)]
+    if len(history) < 8:
+        raise ValueError(f"Need 8 distinct price dates for {commodity} in {market}. Found {len(history)}.")
+    prices = _imported_prices(history, days, model)
+    cutoff = date.fromisoformat(history[-1]["date"])
+    result = {
+        "dataset_id": dataset_id, "commodity": commodity, "market": market, "model": model,
+        "as_of": cutoff.isoformat(), "unit": "INR/quintal",
+        "dates": [(cutoff + timedelta(days=i)).isoformat() for i in range(1, days + 1)],
+        "predicted_prices": prices, "interval95": None, "historical": False,
+        "uses_arrivals": False, "evaluation": None,
+        "uncertainty_status": "No calibrated interval for imported prices",
+        "disclaimer": "Modeled from uploaded daily median prices. Missing dates are skipped.",
     }
+    if model == "ARIMA":
+        result["disclaimer"] += " Python ARIMA(1,1,0), conditional least squares without drift."
+    elif model == "RandomForest":
+        result["disclaimer"] += " Python random forest, 64 regression trees with seven lagged prices."
+    start = (cutoff - timedelta(days=13)).isoformat()
+    train = [r for r in history if r["date"] < start]
+    test = [r for r in history if r["date"] >= start]
+    if len(train) < 8 and len(history) > 8:
+        train, test = history[:8], history[8:]
+    if len(train) >= 8:
+        n = (cutoff - date.fromisoformat(train[-1]["date"])).days
+        if n > 14:
+            return result
+        predicted = _imported_prices(train, n, model)
+        actual = [r["modal_price"] for r in test]
+        matched = [predicted[n-1-(cutoff-date.fromisoformat(r["date"])).days] for r in test]
+        scores = _calc_metrics(actual, matched)
+        naive = _calc_metrics(actual, [train[-1]["modal_price"]] * len(test))
+        base = naive["MAE"]
+        result["evaluation"] = {
+            **scores, "N": len(test), "naive_MAE": base, "naive_RMSE": naive["RMSE"],
+            "improvement_pct": round(100*(base-scores["MAE"])/base, 2) if base else None,
+        }
+    return result

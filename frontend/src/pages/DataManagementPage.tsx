@@ -597,8 +597,9 @@ export const DataManagementPage: React.FC<DataManagementPageProps> = ({
               <p className="font-bold text-[#DC5B52]">{importResult.rejected_rows}</p>
             </div>
             <div className="rounded-xl bg-white p-2.5">
-              <p className="text-[#65756B]">Missing Arrivals</p>
+              <p className="text-[#65756B]">Missing Arrivals (raw)</p>
               <p className="font-bold text-[#B87520]">{importResult.missing_values}</p>
+              <p>Prices filled (≤3 days) · {importResult.imputed_prices ?? '—'}</p>
             </div>
             <div className="rounded-xl bg-white p-2.5">
               <p className="text-[#65756B]">Duplicates Removed</p>

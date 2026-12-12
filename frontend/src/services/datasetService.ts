@@ -7,6 +7,7 @@ export interface ImportedDatasetSummary {
   total_rows: number;
   accepted_rows: number;
   rejected_rows: number;
+  imputed_prices?: number;
   missing_values: number;
   duplicate_rows: number;
   unit_conversions: number;
@@ -73,21 +74,6 @@ export async function deleteImportedDataset(datasetId: string): Promise<void> {
 
 export function getExportDatasetCsvUrl(datasetId: string): string {
   return `${API_BASE_URL}/api/datasets/${encodeURIComponent(datasetId)}/export`;
-}
-
-export async function forecastImportedDataset(
-  datasetId: string,
-  commodity: string,
-  market: string,
-  days: number,
-  model: 'Naive' | 'MA7' | 'SeasonalMA'
-) {
-  const { data } = await apiClient.post(
-    `/api/datasets/${encodeURIComponent(datasetId)}/forecast`,
-    null,
-    { params: { commodity, market, days, model } }
-  );
-  return data;
 }
 
 export async function generateSyntheticDataset(seed = 42): Promise<{

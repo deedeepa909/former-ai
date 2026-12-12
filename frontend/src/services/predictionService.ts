@@ -27,6 +27,7 @@ export interface MlPredictResponse {
   predicted_prices: number[];
   unit: string;
   interval95: [number, number][] | null;
+  evaluation?: { N: number; MAE: number; RMSE: number; MAPE: number | null; naive_MAE: number } | null;
   uncertainty_status?: string;
   historical: boolean;
   uses_arrivals: boolean;
@@ -78,7 +79,7 @@ export async function fetchPrediction(
   const backendMarket =
     datasetId === 'bundled' || datasetId === 'synthetic'
       ? normalizeToBackendMarket(market)
-      : normalizeToBackendMarket(market) ?? market;
+      : market;
   if (!backendMarket) {
     return {
       ok: false,

@@ -180,6 +180,10 @@ def generate_forecast(
     if days not in SUPPORTED_HORIZONS and not (1 <= days <= 14):
         raise ValueError("Choose forecast horizon between 1 and 14 days (3, 5, 7, 10, 14).")
 
+    if dataset_id not in ("bundled", "synthetic"):
+        from services.volatility_service import forecast_imported_dataset
+        return forecast_imported_dataset(dataset_id, commodity, market, days, model)
+
     # Use existing ML_MODULE JSON snapshots for bundled 2023-2024 <= 7d (except SeasonalMA)
     if (
         dataset_id == "bundled"
