@@ -9,7 +9,12 @@ import {
 } from 'lucide-react';
 import { EXPECTED_ARRIVALS_Q, BASE_DEMAND_Q } from '../data/demoData';
 import { ML_SUPPORTED_MARKETS, normalizeToBackendMarket } from '../services/marketService';
-import { postScenario, ScenarioResponse } from '../services/scenarioService';
+import {
+  analyzeSupplyDemand,
+  MarketBalanceResult,
+  postScenario,
+  ScenarioResponse,
+} from '../services/scenarioService';
 import { SimulationComparisonChart } from '../components/charts/SimulationComparisonChart';
 import { StatusPill } from '../components/common/StatusPill';
 import { BalanceGaugeIllustration } from '../components/illustrations/AgriculturalGraphics';
@@ -46,7 +51,9 @@ export const WhatIfSimulationPage: React.FC<WhatIfSimulationPageProps> = ({
 
   const arrivalsDeltaPct = controlledArr ?? localArr;
   const demandDeltaPct = controlledDem ?? localDem;
+  const [freeStorageQ, setFreeStorageQ] = useState<number>(100);
   const [backendScenario, setBackendScenario] = useState<ScenarioResponse | null>(null);
+  const [simBalance, setSimBalance] = useState<MarketBalanceResult | null>(null);
   const [scenarioError, setScenarioError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -59,7 +66,7 @@ export const WhatIfSimulationPage: React.FC<WhatIfSimulationPageProps> = ({
           {
             arrivals: EXPECTED_ARRIVALS_Q[commodity][m],
             demand: BASE_DEMAND_Q,
-            free_storage: 100,
+            free_storage: freeStorageQ,
             transport: 50,
             arrival_change_pct: !targetBackend || targetBackend === m ? arrivalsDeltaPct : 0,
             demand_change_pct: !targetBackend || targetBackend === m ? demandDeltaPct : 0,
@@ -87,13 +94,37 @@ export const WhatIfSimulationPage: React.FC<WhatIfSimulationPageProps> = ({
           setScenarioError(res.message);
         }
       });
+
+      const baseArr = EXPECTED_ARRIVALS_Q[commodity][market];
+      const simArr = baseArr * (1 + arrivalsDeltaPct / 100);
+      const simDem = BASE_DEMAND_Q * (1 + demandDeltaPct / 100);
+      void analyzeSupplyDemand(
+        {
+          use_advanced_stock: false,
+          markets: [
+            {
+              market,
+              arrivals_q: Math.max(0, simArr),
+              demand_q: Math.max(0, simDem),
+              free_storage_q: Math.max(0, freeStorageQ),
+            },
+          ],
+        },
+        controller.signal
+      )
+        .then((res) => {
+          if (!controller.signal.aborted && res.results[0]) {
+            setSimBalance(res.results[0]);
+          }
+        })
+        .catch(() => {});
     }, 250);
 
     return () => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [commodity, market, arrivalsDeltaPct, demandDeltaPct]);
+  }, [commodity, market, arrivalsDeltaPct, demandDeltaPct, freeStorageQ]);
 
   const setArrivalsDeltaPct = (val: number) => {
     setLocalArr(val);
@@ -261,7 +292,7 @@ export const WhatIfSimulationPage: React.FC<WhatIfSimulationPageProps> = ({
           </AnimatedButton>
         </div>
 
-        <div className="mt-5 grid grid-cols-1 gap-5 md:grid-cols-2">
+        <div className="mt-5 grid grid-cols-1 gap-5 md:grid-cols-3">
           {/* Arrivals Slider */}
           <div className="rounded-2xl border border-[#192C22]/8 bg-[#F7F9F5]/75 p-4">
             <div className="flex items-center justify-between">
@@ -327,6 +358,36 @@ export const WhatIfSimulationPage: React.FC<WhatIfSimulationPageProps> = ({
                 0% (Baseline: {formatIndianNumber(original.estimatedDemand)} q)
               </span>
               <span>+100%</span>
+            </div>
+          </div>
+
+          {/* Storage Capacity Slider */}
+          <div className="rounded-2xl border border-[#192C22]/8 bg-[#F7F9F5]/75 p-4">
+            <div className="flex items-center justify-between">
+              <label
+                htmlFor="slider-storage"
+                className="text-xs font-bold text-[#192C22]"
+              >
+                Free Storage Capacity
+              </label>
+              <span className="rounded-full bg-[#658000] px-3 py-0.5 text-xs font-bold text-white tabular-nums">
+                {freeStorageQ} q
+              </span>
+            </div>
+            <input
+              id="slider-storage"
+              type="range"
+              min={0}
+              max={500}
+              step={10}
+              value={freeStorageQ}
+              onChange={(e) => setFreeStorageQ(Number(e.target.value))}
+              className="agripulse-slider mt-3 w-full"
+            />
+            <div className="mt-1.5 flex justify-between text-[11px] text-[#65756B] tabular-nums">
+              <span>0 q</span>
+              <span>Default: 100 q</span>
+              <span>500 q</span>
             </div>
           </div>
         </div>
@@ -468,8 +529,21 @@ export const WhatIfSimulationPage: React.FC<WhatIfSimulationPageProps> = ({
           />
         </AnimatedCard>
       </section>
-      {/* Backend /scenario Verification Strip */}
-      <div className="card-surface border-[#C6E6D0] bg-white p-4 text-xs">
+      {/* Backend /scenario & Storage-Aware Verification Strip */}
+      <div className="card-surface space-y-1.5 border-[#C6E6D0] bg-white p-4 text-xs">
+        {simBalance && (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="rounded-full bg-[#174D35] px-2.5 py-0.5 font-semibold text-[#FFE2AD]">
+              Storage-Aware Status: {simBalance.status}
+            </span>
+            <span className="text-[#192C22]">
+              Storable Surplus: <strong>{simBalance.storable_surplus_q} q</strong> ·
+              Uncovered Excess: <strong className="text-[#DC5B52]">{simBalance.excess_beyond_capacity_q} q</strong> ·
+              Shortage: <strong className="text-[#B87520]">{simBalance.shortage_q} q</strong> ·
+              Storage Utilization: <strong>{simBalance.storage_utilization_pct}%</strong>
+            </span>
+          </div>
+        )}
         {backendScenario ? (
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -482,7 +556,7 @@ export const WhatIfSimulationPage: React.FC<WhatIfSimulationPageProps> = ({
                   const baseRow = backendScenario.baseline.find((r) => r.market === target);
                   const simRow = backendScenario.scenario.find((r) => r.market === target);
                   if (!baseRow || !simRow) return backendScenario.assumptions;
-                  return `${target} (${simRow.date}): Baseline ${baseRow.status} (excess ${baseRow.excess_q} q / shortage ${baseRow.shortage_q} q) → Simulated ${simRow.status} (excess ${simRow.excess_q} q / shortage ${simRow.shortage_q} q) · Free storage: 100 q.`;
+                  return `${target} (${simRow.date}): Baseline ${baseRow.status} (excess ${baseRow.excess_q} q / shortage ${baseRow.shortage_q} q) → Simulated ${simRow.status} (excess ${simRow.excess_q} q / shortage ${simRow.shortage_q} q) · Free storage: ${freeStorageQ} q.`;
                 })()}
               </span>
             </div>

@@ -1,15 +1,33 @@
-"""Unified AgriPulse AI FastAPI Backend (ML + AGMARKNET + Gemini + RAG) on port 8000."""
+"""Unified AgriPulse AI FastAPI Backend (ML + AGMARKNET + Datasets + Volatility + Supply-Demand + Gemini + RAG) on port 8000."""
 
 import csv
-import os
 from pathlib import Path
+from typing import Any
 from dotenv import load_dotenv
 from fastapi import HTTPException
+from fastapi.responses import PlainTextResponse
+from pydantic import BaseModel, Field
 
 load_dotenv(Path(__file__).resolve().parent / ".env")
 
 from mandi_api import app  # noqa: E402  (includes api.py routes, CORS, and /market-prices)
 from ai.routes import router as ai_router  # noqa: E402
+from services.dataset_service import (  # noqa: E402
+    delete_dataset,
+    export_dataset_csv,
+    get_dataset_records,
+    ingest_csv_text,
+    list_datasets,
+)
+from services.supply_demand_service import (  # noqa: E402
+    analyze_market_balance,
+    plan_redistribution,
+)
+from services.volatility_service import (  # noqa: E402
+    compute_volatility,
+    forecast_imported_dataset,
+    get_model_comparison,
+)
 
 DATA_CSV = Path(__file__).resolve().parent / "ML_MODULE" / "datasets" / "processed" / "clean.csv"
 
@@ -33,12 +51,37 @@ def historical(
     commodity: str = "Onion",
     market: str = "Davangere",
     days: int = 14,
+    dataset_id: str = "bundled",
 ):
-    """Return actual historical price observations from clean.csv for the requested pair."""
+    """Return actual historical price observations from clean.csv or an imported SQLite dataset."""
+    if days < 1 or days > 120:
+        raise HTTPException(422, "Choose 1 to 120 days")
+
+    if dataset_id != "bundled":
+        recs = get_dataset_records(dataset_id, commodity=commodity, market=market)
+        if not recs:
+            raise HTTPException(422, f"No records for {commodity} in {market} in dataset {dataset_id}")
+        sliced = recs[-days:]
+        return {
+            "commodity": commodity,
+            "market": market,
+            "dataset_id": dataset_id,
+            "unit": "INR/quintal",
+            "dataset_total_records": len(get_dataset_records(dataset_id)),
+            "pair_total_records": len(recs),
+            "as_of": sliced[-1]["date"],
+            "records": [
+                {
+                    "date": r["date"],
+                    "modal_price": r["modal_price_inr_per_q"],
+                    "arrival_quantity_q": r["arrivals_q"],
+                }
+                for r in sliced
+            ],
+        }
+
     if commodity not in ("Tomato", "Onion"):
         raise HTTPException(422, "Choose Tomato or Onion")
-    if days < 1 or days > 60:
-        raise HTTPException(422, "Choose 1 to 60 days")
     if not DATA_CSV.exists():
         raise HTTPException(500, "Historical dataset not found")
 
@@ -61,6 +104,7 @@ def historical(
     return {
         "commodity": commodity,
         "market": market,
+        "dataset_id": "bundled",
         "unit": "INR/quintal",
         "dataset_total_records": _get_dataset_total_rows(),
         "pair_total_records": len(rows),
@@ -69,5 +113,171 @@ def historical(
     }
 
 
+class DatasetImportRequest(BaseModel):
+    file_name: str = Field(..., min_length=1, max_length=200)
+    csv_text: str = Field(..., min_length=1, max_length=6_000_000)
+    price_unit: str = Field(default="quintal")
+    arrival_unit: str = Field(default="quintal")
+    column_mapping: dict[str, str] | None = None
+
+
+@app.post("/api/datasets/import")
+def api_import_dataset(req: DatasetImportRequest) -> dict[str, Any]:
+    try:
+        return ingest_csv_text(
+            csv_text=req.csv_text,
+            file_name=req.file_name,
+            price_unit=req.price_unit,
+            arrival_unit=req.arrival_unit,
+            column_mapping=req.column_mapping,
+        )
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+
+
+@app.get("/api/datasets")
+def api_list_datasets() -> dict[str, Any]:
+    return {
+        "bundled": {
+            "dataset_id": "bundled",
+            "name": "Karnataka 2023-2024 Historical Dataset (clean.csv)",
+            "total_rows": _get_dataset_total_rows(),
+            "markets": ["Davangere", "Chikkamagalore", "Mysore (Bandipalya)"],
+            "commodities": ["Tomato", "Onion"],
+            "earliest_date": "2023-01-01",
+            "latest_date": "2024-12-31",
+        },
+        "imported": list_datasets(),
+    }
+
+
+@app.get("/api/datasets/{dataset_id}/records")
+def api_get_dataset_records(
+    dataset_id: str, commodity: str | None = None, market: str | None = None
+) -> dict[str, Any]:
+    recs = get_dataset_records(dataset_id, commodity=commodity, market=market)
+    if not recs:
+        raise HTTPException(404, "Dataset or matching records not found")
+    return {"dataset_id": dataset_id, "count": len(recs), "records": recs}
+
+
+@app.get("/api/datasets/{dataset_id}/export")
+def api_export_dataset(dataset_id: str) -> PlainTextResponse:
+    try:
+        content = export_dataset_csv(dataset_id)
+    except ValueError as e:
+        raise HTTPException(404, str(e)) from None
+    return PlainTextResponse(
+        content,
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{dataset_id}_cleaned.csv"'},
+    )
+
+
+@app.delete("/api/datasets/{dataset_id}")
+def api_delete_dataset(dataset_id: str) -> dict[str, Any]:
+    if not delete_dataset(dataset_id):
+        raise HTTPException(404, "Dataset not found")
+    return {"deleted": True, "dataset_id": dataset_id}
+
+
+@app.post("/api/datasets/{dataset_id}/forecast")
+def api_forecast_imported(
+    dataset_id: str,
+    commodity: str,
+    market: str,
+    days: int = 7,
+    model: str = "MA7",
+) -> dict[str, Any]:
+    try:
+        return forecast_imported_dataset(dataset_id, commodity, market, days, model)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+
+
+@app.get("/volatility")
+def api_volatility(
+    commodity: str = "Onion",
+    market: str = "Davangere",
+    window: int = 7,
+    dataset_id: str = "bundled",
+) -> dict[str, Any]:
+    if window < 2 or window > 30:
+        raise HTTPException(422, "Window must be between 2 and 30 days")
+    try:
+        return compute_volatility(commodity, market, window=window, dataset_id=dataset_id)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+
+
+@app.get("/model-comparison")
+def api_model_comparison() -> dict[str, Any]:
+    return {"rows": get_model_comparison()}
+
+
+class MarketBalanceInput(BaseModel):
+    market: str
+    arrivals_q: float = Field(ge=0, le=1e9)
+    demand_q: float = Field(ge=0, le=1e9)
+    free_storage_q: float = Field(ge=0, le=1e9)
+    opening_stock_q: float = Field(default=0.0, ge=0, le=1e9)
+    target_closing_stock_q: float = Field(default=0.0, ge=0, le=1e9)
+
+
+class SupplyDemandAnalyzeRequest(BaseModel):
+    use_advanced_stock: bool = False
+    shortage_alert_pct: float = Field(default=10.0, ge=0, le=100)
+    markets: list[MarketBalanceInput]
+
+
+@app.post("/api/supply-demand/analyze")
+def api_analyze_supply_demand(req: SupplyDemandAnalyzeRequest) -> dict[str, Any]:
+    try:
+        results = [
+            analyze_market_balance(
+                market=m.market,
+                arrivals_q=m.arrivals_q,
+                demand_q=m.demand_q,
+                free_storage_q=m.free_storage_q,
+                opening_stock_q=m.opening_stock_q,
+                target_closing_stock_q=m.target_closing_stock_q,
+                use_advanced_stock=req.use_advanced_stock,
+                shortage_alert_pct=req.shortage_alert_pct,
+            )
+            for m in req.markets
+        ]
+        return {"use_advanced_stock": req.use_advanced_stock, "results": results}
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+
+
+class RedistributionRequest(BaseModel):
+    markets: list[MarketBalanceInput]
+    distances_km: dict[str, dict[str, float]] = Field(default_factory=dict)
+    rate_per_tonne_km: float = Field(default=4.0, ge=0)
+    max_budget_rs: float | None = Field(default=None, ge=0)
+
+
+@app.post("/api/redistribution/plan")
+def api_plan_redistribution(req: RedistributionRequest) -> dict[str, Any]:
+    balances = [
+        analyze_market_balance(
+            market=m.market,
+            arrivals_q=m.arrivals_q,
+            demand_q=m.demand_q,
+            free_storage_q=m.free_storage_q,
+            opening_stock_q=m.opening_stock_q,
+            target_closing_stock_q=m.target_closing_stock_q,
+        )
+        for m in req.markets
+    ]
+    return plan_redistribution(
+        balances=balances,
+        distances_km=req.distances_km,
+        rate_per_tonne_km=req.rate_per_tonne_km,
+        max_budget_rs=req.max_budget_rs,
+    )
+
+
 app.include_router(ai_router)
-app.title = "AgriPulse AI Unified Backend (ML + AGMARKNET + Gemini + RAG)"
+app.title = "AgriPulse AI Unified Backend (ML + AGMARKNET + Datasets + Supply-Demand + Gemini + RAG)"

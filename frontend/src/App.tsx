@@ -32,6 +32,10 @@ export function App() {
   const [simulationDemandPct, setSimulationDemandPct] = useState(0);
   const [csvPreview, setCsvPreview] = useState<CsvPreviewResult | null>(null);
   const [shareCsvWithAi, setShareCsvWithAi] = useState(false);
+  const [activeDatasetId, setActiveDatasetId] = useState<string>('bundled');
+  const [activeDatasetLabel, setActiveDatasetLabel] = useState<string>(
+    'Karnataka 2023–2024 Historical Dataset'
+  );
 
   const alerts = useMemo(
     () => getContextualAlerts(commodity, market),
@@ -104,6 +108,8 @@ export function App() {
                   onChangeHorizon={setHorizonDays}
                   onNavigate={setActivePage}
                   alerts={alerts}
+                  datasetId={activeDatasetId}
+                  datasetLabel={activeDatasetLabel}
                 />
               )}
               {activePage === 'data-management' && (
@@ -111,6 +117,11 @@ export function App() {
                   onPreviewChange={setCsvPreview}
                   shareCsvWithAi={shareCsvWithAi}
                   onToggleShareCsvWithAi={setShareCsvWithAi}
+                  activeDatasetId={activeDatasetId}
+                  onActivateDataset={(id, label) => {
+                    setActiveDatasetId(id);
+                    setActiveDatasetLabel(label);
+                  }}
                 />
               )}
               {activePage === 'price-forecasting' && (
@@ -119,6 +130,8 @@ export function App() {
                   market={market}
                   horizonDays={horizonDays}
                   onChangeHorizon={setHorizonDays}
+                  datasetId={activeDatasetId}
+                  datasetLabel={activeDatasetLabel}
                 />
               )}
               {activePage === 'supply-demand' && (

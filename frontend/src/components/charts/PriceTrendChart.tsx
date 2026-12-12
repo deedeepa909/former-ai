@@ -3,6 +3,7 @@ import {
   Area,
   CartesianGrid,
   ComposedChart,
+  Line,
   ReferenceLine,
   ResponsiveContainer,
   Tooltip,
@@ -21,6 +22,10 @@ export const PriceTrendChart: React.FC<PriceTrendChartProps> = ({
   data,
   height = 260,
 }) => {
+  const boundaryLabel = data.find((d) => d.isBoundary)?.dateLabel;
+  const hasNaive = data.some((d) => typeof d.naivePrice === 'number');
+  const hasInterval = data.some((d) => typeof d.intervalHigh === 'number');
+
   return (
     <div className="w-full" style={{ height }}>
       <ResponsiveContainer width="100%" height="100%">
@@ -68,28 +73,48 @@ export const PriceTrendChart: React.FC<PriceTrendChartProps> = ({
             }}
             formatter={(value: unknown, name: string) => {
               if (typeof value !== 'number') return ['—', name];
-              return [
-                `${formatINR(value)} / q`,
+              const label =
                 name === 'historicalPrice'
-                  ? 'Sample History'
-                  : 'Illustrative Forecast',
-              ];
+                  ? 'Observed History'
+                  : name === 'forecastPrice'
+                    ? 'Model Forecast'
+                    : name === 'naivePrice'
+                      ? 'Naive Baseline'
+                      : name === 'intervalHigh'
+                        ? '95% Upper Bound'
+                        : '95% Lower Bound';
+              return [`${formatINR(value)} / q`, label];
             }}
             labelFormatter={(label) =>
-              label === 'Jun 13' ? `${label} (Last Sample Date)` : String(label)
+              label === boundaryLabel
+                ? `${label} (Forecast Cutoff)`
+                : String(label)
             }
           />
-          <ReferenceLine
-            x="Jun 13"
-            stroke="#829187"
-            strokeDasharray="4 4"
-            label={{
-              value: 'Jun 13',
-              position: 'top',
-              fill: '#829187',
-              fontSize: 10,
-            }}
-          />
+          {boundaryLabel && (
+            <ReferenceLine
+              x={boundaryLabel}
+              stroke="#829187"
+              strokeDasharray="4 4"
+              label={{
+                value: boundaryLabel,
+                position: 'top',
+                fill: '#829187',
+                fontSize: 10,
+              }}
+            />
+          )}
+          {hasInterval && (
+            <Area
+              type="monotone"
+              dataKey="intervalHigh"
+              name="intervalHigh"
+              stroke="none"
+              fill="#FFE2AD"
+              fillOpacity={0.32}
+              connectNulls={false}
+            />
+          )}
           <Area
             type="monotone"
             dataKey="historicalPrice"
@@ -113,6 +138,18 @@ export const PriceTrendChart: React.FC<PriceTrendChartProps> = ({
             dot={{ r: 2.5, fill: '#F4A340', strokeWidth: 0 }}
             activeDot={{ r: 5, fill: '#B87520' }}
           />
+          {hasNaive && (
+            <Line
+              type="monotone"
+              dataKey="naivePrice"
+              name="naivePrice"
+              stroke="#65756B"
+              strokeWidth={1.75}
+              strokeDasharray="3 3"
+              dot={false}
+              connectNulls={false}
+            />
+          )}
         </ComposedChart>
       </ResponsiveContainer>
     </div>

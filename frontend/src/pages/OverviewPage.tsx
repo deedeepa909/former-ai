@@ -67,6 +67,8 @@ interface OverviewPageProps {
   onChangeHorizon: (h: HorizonDays) => void;
   onNavigate: (page: NavPageId) => void;
   alerts: AlertItem[];
+  datasetId?: string;
+  datasetLabel?: string;
 }
 
 export const OverviewPage: React.FC<OverviewPageProps> = ({
@@ -76,6 +78,8 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
   onChangeHorizon,
   onNavigate,
   alerts,
+  datasetId = 'bundled',
+  datasetLabel = 'Karnataka 2023–2024 Historical Dataset',
 }) => {
   const [mlForecast, setMlForecast] = useState<MlPredictResponse | null>(null);
   const [historicalData, setHistoricalData] = useState<HistoricalResponse | null>(null);
@@ -93,18 +97,18 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
           setMlForecast(res.data);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
 
-    void fetchHistorical(commodity, market, 14, controller.signal)
+    void fetchHistorical(commodity, market, 14, controller.signal, datasetId)
       .then((hist) => {
         if (!controller.signal.aborted) {
           setHistoricalData(hist);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
 
     return () => controller.abort();
-  }, [commodity, market, horizonDays]);
+  }, [commodity, market, horizonDays, datasetId]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -114,7 +118,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
           setMandiOutcome(res);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
     return () => controller.abort();
   }, [commodity, mandiRefreshTick]);
 
@@ -137,9 +141,9 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
 
   const sevenDayPrice = mlForecast
     ? Math.round(
-        mlForecast.predicted_prices[mlForecast.predicted_prices.length - 1] ??
-          modalPrice
-      )
+      mlForecast.predicted_prices[mlForecast.predicted_prices.length - 1] ??
+      modalPrice
+    )
     : getPredictedPriceForHorizon(commodity, market, 7);
   const sevenDayDelta = sevenDayPrice - modalPrice;
 
@@ -263,7 +267,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
               format={(n) => formatIndianNumber(n, 0)}
             />
           }
-          annotation={historicalData ? 'clean.csv (2023–2024)' : 'Illustrative dataset records'}
+          annotation={historicalData ? datasetLabel : 'Illustrative dataset records'}
           icon={Database}
           tone="olive"
         />
@@ -364,11 +368,10 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                   key={h}
                   type="button"
                   onClick={() => onChangeHorizon(h)}
-                  className={`rounded-full px-3 py-1 text-xs font-semibold ${
-                    horizonDays === h
-                      ? 'bg-[#174D35] text-white shadow-xs'
-                      : 'text-[#192C22]/70 hover:text-[#192C22]'
-                  }`}
+                  className={`rounded-full px-3 py-1 text-xs font-semibold ${horizonDays === h
+                    ? 'bg-[#174D35] text-white shadow-xs'
+                    : 'text-[#192C22]/70 hover:text-[#192C22]'
+                    }`}
                 >
                   {h}d
                 </button>

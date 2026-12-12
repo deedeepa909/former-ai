@@ -1,6 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { Award, Check, Info, MapPin, Truck } from 'lucide-react';
-import { postScenario, ScenarioResponse } from '../services/scenarioService';
+import {
+  planRedistribution,
+  postScenario,
+  RedistributionTransfer,
+  ScenarioResponse,
+} from '../services/scenarioService';
 import { ML_SUPPORTED_MARKETS, normalizeToBackendMarket } from '../services/marketService';
 import { getDistanceKm } from '../utils/marketCalculations';
 import { BASE_DEMAND_Q, EXPECTED_ARRIVALS_Q } from '../data/demoData';
@@ -32,17 +37,23 @@ export const MarketRecommendationPage: React.FC<
   const [rateInput, setRateInput] = useState<string>(
     String(DEFAULT_TRANSPORT_RATE_RS_PER_TONNE_KM)
   );
+  const [transportMode, setTransportMode] = useState<'distance' | 'per_quintal'>('distance');
+  const [directPerQInput, setDirectPerQInput] = useState<string>('80');
   const [selectedDestinations, setSelectedDestinations] = useState<Market[]>([
     ...MARKETS,
   ]);
+  const [redistTransfers, setRedistTransfers] = useState<RedistributionTransfer[]>([]);
 
   const parsedQty = Number(quantityInput);
   const parsedRate = Number(rateInput);
+  const parsedDirectPerQ = Number(directPerQInput);
 
   const qtyValid =
     quantityInput.trim() !== '' && Number.isFinite(parsedQty) && parsedQty > 0;
   const rateValid =
-    rateInput.trim() !== '' && Number.isFinite(parsedRate) && parsedRate >= 0;
+    transportMode === 'distance'
+      ? rateInput.trim() !== '' && Number.isFinite(parsedRate) && parsedRate >= 0
+      : directPerQInput.trim() !== '' && Number.isFinite(parsedDirectPerQ) && parsedDirectPerQ >= 0;
 
   const [scenarioData, setScenarioData] = useState<ScenarioResponse | null>(null);
 
@@ -55,8 +66,13 @@ export const MarketRecommendationPage: React.FC<
     const inputs = Object.fromEntries(
       ML_SUPPORTED_MARKETS.map((dest) => {
         const dist = getDistanceKm(originMarket, dest);
-        // Convert ₹/tonne-km to backend's ₹/quintal: (dist * rate_per_tonne_km) / 10
-        const transportPerQ = (dist * parsedRate) / 10;
+        // Never double-count: use either distance * rate / 10 OR direct ₹/quintal
+        const transportPerQ =
+          transportMode === 'distance'
+            ? (dist * parsedRate) / 10
+            : dest === originMarket
+              ? 0
+              : parsedDirectPerQ;
         return [
           dest,
           {
@@ -87,8 +103,35 @@ export const MarketRecommendationPage: React.FC<
       }
     });
 
+    const distancesMap: Record<string, Record<string, number>> = {};
+    for (const a of MARKETS) {
+      distancesMap[a] = {};
+      for (const b of MARKETS) {
+        distancesMap[a][b] = getDistanceKm(a, b);
+      }
+    }
+    void planRedistribution(
+      {
+        markets: MARKETS.map((m) => ({
+          market: m,
+          arrivals_q: EXPECTED_ARRIVALS_Q[commodity][m],
+          demand_q: BASE_DEMAND_Q,
+          free_storage_q: 100,
+        })),
+        distances_km: distancesMap,
+        rate_per_tonne_km: transportMode === 'distance' ? parsedRate : 4,
+      },
+      controller.signal
+    )
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setRedistTransfers(res.transfers);
+        }
+      })
+      .catch(() => {});
+
     return () => controller.abort();
-  }, [commodity, originMarket, parsedQty, parsedRate, qtyValid, rateValid]);
+  }, [commodity, originMarket, parsedQty, parsedRate, parsedDirectPerQ, transportMode, qtyValid, rateValid]);
 
   const toggleDestination = (m: Market) => {
     setSelectedDestinations((prev) =>
@@ -104,7 +147,17 @@ export const MarketRecommendationPage: React.FC<
             origin: originMarket,
             destinations: selectedDestinations,
             quantityQuintals: parsedQty,
-            transportRatePerTonneKm: parsedRate,
+            transportRatePerTonneKm: transportMode === 'distance' ? parsedRate : 0,
+          }).map((r) => {
+            if (transportMode === 'per_quintal') {
+              const transportCost = r.isOrigin ? 0 : parsedDirectPerQ * parsedQty;
+              return {
+                ...r,
+                transportCost,
+                netRevenue: r.grossRevenue - transportCost,
+              };
+            }
+            return r;
           });
           if (!scenarioData) return localRows;
           // In ML-connected mode, use backend Jan 2025 forecast prices for supported markets
@@ -118,7 +171,12 @@ export const MarketRecommendationPage: React.FC<
               if (!srv) return r;
               const pricePerQuintal = Math.round(srv.price);
               const grossRevenue = pricePerQuintal * parsedQty;
-              const transportCost = (r.distanceKm * parsedRate * parsedQty) / 10;
+              const transportCost =
+                transportMode === 'distance'
+                  ? (r.distanceKm * parsedRate * parsedQty) / 10
+                  : originNorm === normDest
+                    ? 0
+                    : parsedDirectPerQ * parsedQty;
               const netRevenue = grossRevenue - transportCost;
               return {
                 ...r,
@@ -205,19 +263,36 @@ export const MarketRecommendationPage: React.FC<
 
           {/* Transport Rate Input */}
           <div>
-            <label
-              htmlFor="rec-rate"
-              className="block text-xs font-semibold text-[#192C22]"
-            >
-              Transport Rate (₹ / tonne-km)
-            </label>
+            <div className="flex items-center justify-between">
+              <label
+                htmlFor="rec-rate"
+                className="block text-xs font-semibold text-[#192C22]"
+              >
+                {transportMode === 'distance'
+                  ? 'Transport Rate (₹ / tonne-km)'
+                  : 'Direct Transport Cost (₹ / quintal)'}
+              </label>
+              <button
+                type="button"
+                onClick={() =>
+                  setTransportMode((m) => (m === 'distance' ? 'per_quintal' : 'distance'))
+                }
+                className="text-[11px] font-semibold text-[#174D35] hover:underline"
+              >
+                Switch to {transportMode === 'distance' ? '₹/q' : '₹/t-km'}
+              </button>
+            </div>
             <input
               id="rec-rate"
               type="number"
               step="any"
               min="0"
-              value={rateInput}
-              onChange={(e) => setRateInput(e.target.value)}
+              value={transportMode === 'distance' ? rateInput : directPerQInput}
+              onChange={(e) =>
+                transportMode === 'distance'
+                  ? setRateInput(e.target.value)
+                  : setDirectPerQInput(e.target.value)
+              }
               className={`mt-1.5 h-10 w-full rounded-xl border px-3 text-sm font-semibold tabular-nums focus:outline-none ${
                 rateValid
                   ? 'border-[#192C22]/15 bg-[#F7F9F5] focus:border-[#174D35] focus:bg-white'
@@ -230,7 +305,9 @@ export const MarketRecommendationPage: React.FC<
               </p>
             ) : (
               <p className="mt-1 text-[11px] text-[#65756B]">
-                Set 0 for own-vehicle / zero transport cost
+                {transportMode === 'distance'
+                  ? 'Uses Distance × Rate × Tonnes (never double-counted)'
+                  : 'Uses Direct ₹/quintal × Quantity (0 for local market)'}
               </p>
             )}
           </div>
@@ -433,14 +510,51 @@ export const MarketRecommendationPage: React.FC<
         )}
       </div>
 
+      {/* Optional Redistribution Planner (Simulated) */}
+      {redistTransfers.length > 0 && (
+        <div className="card-surface overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#192C22]/8 px-5 py-3.5">
+            <h3 className="text-sm font-bold text-[#192C22]">
+              Optional Surplus-to-Deficit Redistribution Planner (Simulated)
+            </h3>
+            <span className="text-[11px] text-[#65756B]">
+              Greedy lowest-transport-cost heuristic · Simulation only
+            </span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[600px] border-collapse text-left text-xs">
+              <thead className="bg-[#F7F9F5] text-[#65756B]">
+                <tr>
+                  <th className="px-4 py-2.5 font-semibold">Source</th>
+                  <th className="px-4 py-2.5 font-semibold">Destination</th>
+                  <th className="px-4 py-2.5 font-semibold">Suggested Qty</th>
+                  <th className="px-4 py-2.5 font-semibold">Est. Transport Cost</th>
+                  <th className="px-4 py-2.5 font-semibold">Remaining Shortage</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#192C22]/6">
+                {redistTransfers.map((t, i) => (
+                  <tr key={i}>
+                    <td className="px-4 py-2.5 font-semibold text-[#174D35]">{t.source_market}</td>
+                    <td className="px-4 py-2.5 font-semibold text-[#B87520]">{t.destination_market}</td>
+                    <td className="px-4 py-2.5 tabular-nums">{t.suggested_quantity_q} q</td>
+                    <td className="px-4 py-2.5 tabular-nums">{formatINR(t.estimated_transport_cost_rs)}</td>
+                    <td className="px-4 py-2.5 tabular-nums">{t.remaining_destination_shortage_q} q</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {/* Scope Disclaimer */}
       <div className="card-surface flex items-start gap-3 border-[#FFE2AD] bg-[#FFF8ED] p-4 text-xs text-[#192C22]/85">
         <Info className="mt-0.5 h-4.5 w-4.5 shrink-0 text-[#B87520]" />
         <p className="leading-relaxed">
-          <strong>Cost Scope Notice:</strong> Net revenue reflects gross
-          realization minus fictional road transport cost only. Mandi
-          commissions, loading/unloading charges, weighing fees, packaging, and
-          transit spoilage or weight loss are excluded.
+          <strong>Assumptions &amp; Scope:</strong> Assumes full sale of{' '}
+          {parsedQty} q at forecast modal price; net revenue is an estimate, not guaranteed profit.
+          Mandi commissions, weighing fees, and transit spoilage are excluded.
         </p>
       </div>
     </div>

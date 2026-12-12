@@ -21,6 +21,9 @@ export interface PriceSeriesPoint {
   isoDay: number;
   historicalPrice: number | null;
   forecastPrice: number | null;
+  naivePrice?: number | null;
+  intervalLow?: number | null;
+  intervalHigh?: number | null;
   isBoundary?: boolean;
 }
 
