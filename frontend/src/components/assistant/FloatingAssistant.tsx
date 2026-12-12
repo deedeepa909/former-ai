@@ -23,7 +23,7 @@ export const FloatingAssistant: React.FC = () => {
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
-  const launcherSize = isMobile ? 56 : 64;
+  const launcherSize = isMobile ? 68 : 84;
 
   const { position, setPosition, resetPosition, moveBy } = useDraggable({
     storageKey: 'agripulse_assistant_pos_v1',

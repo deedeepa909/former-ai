@@ -174,7 +174,7 @@ export const Header: React.FC<HeaderProps> = ({
 
           {!sidebarOpen && (
             <div className="hidden sm:block">
-              <AgriPulseLogo />
+              <a href="#home" aria-label="Back to AgriPulse home"><AgriPulseLogo /></a>
             </div>
           )}
 

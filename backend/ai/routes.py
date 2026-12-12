@@ -7,14 +7,15 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from ai.gemini_service import (
     get_gemini_config,
-    is_gemini_configured,
     stream_gemini_response,
 )
+from ai.mandi_answer import mandi_answer
 from ai.market_tools import build_allowlist_actions
 from ai.prompt_builder import build_grounded_prompt
 from ai.rag_service import RagService
 from ai.schemas import ChatRequest, HealthResponse
 
+_last_reply = None  # Last successful external response in this process.
 router = APIRouter(prefix="/api/ai", tags=["AgriPulse AI"])
 
 KNOWLEDGE_DIR = Path(__file__).resolve().parent.parent / "knowledge"
@@ -37,19 +38,17 @@ def _check_rate_limit(client_ip: str) -> None:
 
 @router.get("/health", response_model=HealthResponse)
 def ai_health() -> HealthResponse:
-    connected = is_gemini_configured()
-    _, model = get_gemini_config()
+    key, model = get_gemini_config()
+    connected = bool(key and _last_reply and _last_reply[0] == model
+                     and time.monotonic() - _last_reply[1] < 300)
     return HealthResponse(
         status="ok",
         gemini_connected=connected,
         rag_ready=rag_service.store.count() > 0,
         indexed_chunks=rag_service.store.count(),
         model=model if connected else None,
-        message=(
-            f"Gemini ({model}) and RAG ready."
-            if connected
-            else "GEMINI_API_KEY not configured in backend/.env. RAG & deterministic tools active."
-        ),
+        message=("External reply received within five minutes." if connected else
+                 "Local tools available. External model connection unverified."),
     )
 
 
@@ -63,6 +62,20 @@ def reindex_rag() -> dict[str, int | str]:
 def chat_stream(payload: ChatRequest, request: Request) -> StreamingResponse:
     client_ip = request.client.host if request.client else "local"
     _check_rate_limit(client_ip)
+
+    report = mandi_answer(payload.message)
+    if report is not None:
+        badge, answer = report
+        events = [
+            {"type": "citations", "citations": []},
+            {"type": "meta", "data_badge": badge},
+            {"type": "token", "content": answer},
+            {"type": "done"},
+        ]
+        return StreamingResponse(
+            (f"data: {json.dumps(event)}\n\n" for event in events),
+            media_type="text/event-stream",
+        )
 
     commodity = str(payload.dashboard_context.get("commodity", "Tomato"))
     market = str(payload.dashboard_context.get("market", "Davanagere"))
@@ -82,10 +95,14 @@ def chat_stream(payload: ChatRequest, request: Request) -> StreamingResponse:
     )
 
     def event_generator():
+        global _last_reply
         yield f"data: {json.dumps({'type': 'citations', 'citations': citations})}\n\n"
         if actions:
             yield f"data: {json.dumps({'type': 'actions', 'actions': actions})}\n\n"
         for event in stream_gemini_response(system_inst, user_prompt, tool_results):
+            if event["type"] == "meta":
+                _last_reply = ((get_gemini_config()[1], time.monotonic())
+                               if event.get("gemini_connected") else None)
             yield f"data: {json.dumps(event)}\n\n"
 
     return StreamingResponse(event_generator(), media_type="text/event-stream")

@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { AnimatedLogo } from '@/components/brand/AnimatedLogo';
+import { AgriBot } from './AgriBot';
 import { Position } from '@/hooks/useDraggable';
 
 interface DraggableLauncherProps {
@@ -89,7 +89,8 @@ export const DraggableLauncher: React.FC<DraggableLauncherProps> = ({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={prefersReduced ? undefined : { opacity: 0, y: 4 }}
             transition={{ duration: 0.16 }}
-            className="glass-dark-green pointer-events-none absolute -top-10 right-0 whitespace-nowrap rounded-full px-3 py-1 text-[11px] font-semibold text-white shadow-lg"
+            style={{ ...(position.y < 50 ? { top: size + 6 } : { bottom: size + 6 }), ...(position.x < 130 ? { left: 0 } : { right: 0 }) }}
+            className="glass-dark-green pointer-events-none absolute whitespace-nowrap rounded-full px-3 py-1 text-[11px] font-semibold text-white shadow-lg"
           >
             Ask AgriPulse AI
           </motion.div>
@@ -113,20 +114,9 @@ export const DraggableLauncher: React.FC<DraggableLauncherProps> = ({
         onMouseLeave={() => setIsHovered(false)}
         whileHover={prefersReduced ? undefined : { scale: 1.08, y: -2 }}
         whileTap={prefersReduced ? undefined : { scale: 0.95 }}
-        className={`glass-warm relative flex h-full w-full cursor-grab items-center justify-center rounded-full border-2 border-[#FFE2AD] shadow-[0_10px_30px_rgba(23,77,53,0.22)] active:cursor-grabbing focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#174D35] ${
-          isDragging ? 'scale-105 shadow-[0_18px_40px_rgba(23,77,53,0.32)]' : ''
-        }`}
+        className="relative flex h-full w-full cursor-grab items-center justify-center rounded-full border-0 bg-transparent p-0 active:cursor-grabbing focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#174D35]"
       >
-        {/* Soft Green Ambient Glow */}
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute -inset-1 rounded-full bg-[#63B77A]/20 blur-md"
-        />
-        <AnimatedLogo
-          size={Math.round(size * 0.72)}
-          state={logoState}
-          className="relative z-10"
-        />
+        <AgriBot size={size} state={logoState} />
       </motion.button>
     </motion.div>
   );
