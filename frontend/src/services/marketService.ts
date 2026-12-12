@@ -114,3 +114,114 @@ export async function fetchLiveMandiPrices(
     return { ok: false, reason: 'offline', message: info.message };
   }
 }
+
+export interface LiveBoardRecord {
+  state: string;
+  district: string;
+  market: string;
+  commodity: string;
+  category: string;
+  variety: string;
+  grade: string;
+  min_price: number | null;
+  max_price: number | null;
+  modal_price: number;
+  unit: string;
+  report_date: string;
+  source: string;
+  previous_modal_price: number | null;
+  previous_report_date: string | null;
+  price_change: number | null;
+  price_change_pct: number | null;
+}
+
+export interface LiveBoardResponse {
+  source: string;
+  resource_id: string;
+  state: string;
+  connection_status: 'connected' | 'cached' | 'historical';
+  cached: boolean;
+  is_live?: boolean;
+  fetched_at: string;
+  latest_report_date: string | null;
+  total_records: number;
+  limit: number;
+  offset: number;
+  records: LiveBoardRecord[];
+}
+
+export type LiveBoardOutcome =
+  | { ok: true; data: LiveBoardResponse }
+  | {
+      ok: false;
+      reason: 'unconfigured' | 'unavailable' | 'offline' | 'canceled';
+      message: string;
+    };
+
+export async function fetchLiveMarketBoard(
+  params: {
+    state?: string;
+    district?: string;
+    market?: string;
+    commodity?: string;
+    report_date?: string;
+    limit?: number;
+    offset?: number;
+    force_refresh?: boolean;
+    mode?: 'live' | 'historical';
+  } = {},
+  signal?: AbortSignal
+): Promise<LiveBoardOutcome> {
+  try {
+    const { data } = await apiClient.get<LiveBoardResponse>('/api/markets/live', {
+      params: { state: 'Karnataka', limit: 150, ...params },
+      signal,
+    });
+    return { ok: true, data };
+  } catch (err) {
+    const info = extractApiError(err);
+    if (info.kind === 'canceled') {
+      return { ok: false, reason: 'canceled', message: info.message };
+    }
+    if (info.status === 503) {
+      return {
+        ok: false,
+        reason: 'unconfigured',
+        message: 'Government market feed is not configured.',
+      };
+    }
+    if (info.kind === 'http') {
+      return { ok: false, reason: 'unavailable', message: info.message };
+    }
+    return { ok: false, reason: 'offline', message: info.message };
+  }
+}
+
+export interface LiveHistoryPoint {
+  report_date: string;
+  min_price: number | null;
+  max_price: number | null;
+  modal_price: number;
+  fetched_at: string;
+}
+
+export async function fetchLiveMarketHistory(
+  params: {
+    commodity: string;
+    market: string;
+    variety?: string;
+    grade?: string;
+    state?: string;
+  },
+  signal?: AbortSignal
+): Promise<LiveHistoryPoint[]> {
+  try {
+    const { data } = await apiClient.get<{ records: LiveHistoryPoint[] }>(
+      '/api/markets/live/history',
+      { params, signal }
+    );
+    return data.records;
+  } catch {
+    return [];
+  }
+}

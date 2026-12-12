@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   Calendar,
   Cpu,
+  HelpCircle,
   Info,
   RefreshCw,
   TrendingDown,
@@ -15,17 +17,24 @@ import {
   AnimatedCounter,
   CropTransition,
 } from '../components/motion/MotionPrimitives';
+import { forecastImportedDataset } from '../services/datasetService';
+import { normalizeToBackendMarket } from '../services/marketService';
 import {
   fetchHistorical,
+  fetchHoldoutEvaluation,
   fetchMetrics,
+  fetchModelComparison,
   fetchPrediction,
+  fetchVolatility,
   HistoricalResponse,
+  HoldoutEvaluationRow,
   ML_MODELS,
   MlMetricRecord,
   MlModelName,
   MlPredictResponse,
+  ModelComparisonRow,
+  VolatilityResponse,
 } from '../services/predictionService';
-import { normalizeToBackendMarket } from '../services/marketService';
 import {
   Commodity,
   ForecastDayCard,
@@ -40,6 +49,8 @@ interface PriceForecastingPageProps {
   market: Market;
   horizonDays: HorizonDays;
   onChangeHorizon: (h: HorizonDays) => void;
+  datasetId?: string;
+  datasetLabel?: string;
 }
 
 export const PriceForecastingPage: React.FC<PriceForecastingPageProps> = ({
@@ -47,10 +58,16 @@ export const PriceForecastingPage: React.FC<PriceForecastingPageProps> = ({
   market,
   horizonDays,
   onChangeHorizon,
+  datasetId = 'bundled',
+  datasetLabel = 'Karnataka 2023–2024 Historical Dataset',
 }) => {
-  const [selectedModel, setSelectedModel] = useState<MlModelName>('ARIMA');
+  const [selectedModel, setSelectedModel] = useState<MlModelName>('SeasonalMA');
   const [mlForecast, setMlForecast] = useState<MlPredictResponse | null>(null);
+  const [naiveForecast, setNaiveForecast] = useState<MlPredictResponse | null>(null);
   const [historicalData, setHistoricalData] = useState<HistoricalResponse | null>(null);
+  const [volatility, setVolatility] = useState<VolatilityResponse | null>(null);
+  const [comparisonRows, setComparisonRows] = useState<ModelComparisonRow[]>([]);
+  const [holdoutRows, setHoldoutRows] = useState<HoldoutEvaluationRow[]>([]);
   const [mlMetrics, setMlMetrics] = useState<MlMetricRecord[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [errorState, setErrorState] = useState<{
@@ -64,16 +81,58 @@ export const PriceForecastingPage: React.FC<PriceForecastingPageProps> = ({
     void fetchMetrics(controller.signal).then((m) => {
       if (m) setMlMetrics(m);
     });
+    void fetchModelComparison(controller.signal).then((rows) => {
+      setComparisonRows(rows);
+    });
+    void fetchHoldoutEvaluation(
+      datasetId === 'bundled' ? 'bundled' : 'synthetic',
+      controller.signal
+    ).then((rows) => {
+      setHoldoutRows(rows);
+    });
     return () => controller.abort();
-  }, [reloadTick]);
+  }, [reloadTick, datasetId]);
 
   useEffect(() => {
     const controller = new AbortController();
-    const backendMarket = normalizeToBackendMarket(market);
 
+    if (datasetId !== 'bundled' && datasetId !== 'synthetic') {
+      const impModel: 'Naive' | 'MA7' | 'SeasonalMA' =
+        selectedModel === 'Naive' ? 'Naive' : selectedModel === 'SeasonalMA' ? 'SeasonalMA' : 'MA7';
+      setLoading(true);
+      setErrorState(null);
+      void Promise.all([
+        forecastImportedDataset(datasetId, commodity, market, horizonDays, impModel),
+        forecastImportedDataset(datasetId, commodity, market, horizonDays, 'Naive'),
+        fetchHistorical(commodity, market, 30, controller.signal, datasetId),
+        fetchVolatility(commodity, market, 7, datasetId, controller.signal),
+      ])
+        .then(([fc, naiveFc, hist, vol]) => {
+          if (controller.signal.aborted) return;
+          setLoading(false);
+          setMlForecast(fc);
+          setNaiveForecast(naiveFc);
+          setHistoricalData(hist);
+          setVolatility(vol);
+        })
+        .catch((err) => {
+          if (controller.signal.aborted) return;
+          setLoading(false);
+          setMlForecast(null);
+          setErrorState({
+            kind: 'http',
+            message: err instanceof Error ? err.message : 'Insufficient imported history for this selection.',
+          });
+        });
+      return () => controller.abort();
+    }
+
+    const backendMarket = normalizeToBackendMarket(market);
     if (!backendMarket) {
       setMlForecast(null);
+      setNaiveForecast(null);
       setHistoricalData(null);
+      setVolatility(null);
       setLoading(false);
       setErrorState({
         kind: 'unsupported_market',
@@ -86,19 +145,25 @@ export const PriceForecastingPage: React.FC<PriceForecastingPageProps> = ({
     setErrorState(null);
 
     void Promise.all([
-      fetchPrediction(commodity, market, horizonDays, selectedModel, controller.signal),
-      fetchHistorical(commodity, market, 14, controller.signal),
+      fetchPrediction(commodity, market, horizonDays, selectedModel, controller.signal, datasetId),
+      fetchPrediction(commodity, market, horizonDays, 'Naive', controller.signal, datasetId),
+      fetchHistorical(commodity, market, 21, controller.signal, datasetId),
+      fetchVolatility(commodity, market, 7, datasetId, controller.signal),
     ])
-      .then(([predRes, histRes]) => {
+      .then(([predRes, naiveRes, histRes, volRes]) => {
         if (controller.signal.aborted) return;
         setLoading(false);
         if (predRes.ok) {
           setMlForecast(predRes.data);
+          setNaiveForecast(naiveRes.ok ? naiveRes.data : null);
           setHistoricalData(histRes);
+          setVolatility(volRes);
           setErrorState(null);
         } else if (predRes.reason !== 'canceled') {
           setMlForecast(null);
+          setNaiveForecast(null);
           setHistoricalData(null);
+          setVolatility(null);
           setErrorState({
             kind: predRes.reason,
             message: predRes.message,
@@ -110,11 +175,11 @@ export const PriceForecastingPage: React.FC<PriceForecastingPageProps> = ({
       });
 
     return () => controller.abort();
-  }, [commodity, market, horizonDays, selectedModel, reloadTick]);
+  }, [commodity, market, horizonDays, selectedModel, datasetId, reloadTick]);
 
   const activeMetric = useMemo(() => {
     const backendMarket = normalizeToBackendMarket(market);
-    if (!mlMetrics || !backendMarket) return null;
+    if (!mlMetrics || !backendMarket || datasetId !== 'bundled') return null;
     return (
       mlMetrics.find(
         (m) =>
@@ -123,7 +188,15 @@ export const PriceForecastingPage: React.FC<PriceForecastingPageProps> = ({
           m.model === selectedModel
       ) ?? null
     );
-  }, [mlMetrics, commodity, market, selectedModel]);
+  }, [mlMetrics, commodity, market, selectedModel, datasetId]);
+
+  const pairComparison = useMemo(() => {
+    const backendMarket = normalizeToBackendMarket(market);
+    if (!backendMarket) return [];
+    return comparisonRows.filter(
+      (r) => r.commodity === commodity && r.market === backendMarket
+    );
+  }, [comparisonRows, commodity, market]);
 
   const latestHistoricalPrice = useMemo(() => {
     if (!historicalData || historicalData.records.length === 0) {
@@ -144,22 +217,28 @@ export const PriceForecastingPage: React.FC<PriceForecastingPageProps> = ({
         isoDay: idx + 1,
         historicalPrice: rec.modal_price,
         forecastPrice: isLast ? rec.modal_price : null,
+        naivePrice: isLast ? rec.modal_price : null,
         isBoundary: isLast,
       });
     });
 
     mlForecast.dates.forEach((dt, idx) => {
       const pred = Math.round(mlForecast.predicted_prices[idx] ?? 0);
+      const naiveP = naiveForecast ? Math.round(naiveForecast.predicted_prices[idx] ?? pred) : null;
+      const iv = mlForecast.interval95?.[idx];
       points.push({
         dateLabel: dt.slice(5),
         isoDay: histRecords.length + idx + 1,
         historicalPrice: null,
         forecastPrice: pred,
+        naivePrice: naiveP,
+        intervalLow: iv ? Math.max(0, Math.round(iv[0])) : null,
+        intervalHigh: iv ? Math.round(iv[1]) : null,
       });
     });
 
     return points;
-  }, [mlForecast, historicalData]);
+  }, [mlForecast, naiveForecast, historicalData]);
 
   const cards: ForecastDayCard[] = useMemo(() => {
     if (!mlForecast) return [];
@@ -198,16 +277,14 @@ export const PriceForecastingPage: React.FC<PriceForecastingPageProps> = ({
               <h2 className="text-base font-bold text-[#192C22] sm:text-lg">
                 {commodity} Price Forecast — {market}
               </h2>
-              {mlForecast && (
-                <span className="rounded-full bg-[#EEF7F1] px-2.5 py-0.5 text-[11px] font-semibold text-[#174D35]">
-                  Historical ML Forecast · as of {mlForecast.as_of}
-                </span>
-              )}
+              <span className="rounded-full bg-[#EEF7F1] px-2.5 py-0.5 text-[11px] font-semibold text-[#174D35]">
+                {datasetId === 'bundled' ? 'Historical ML Forecast' : `Imported: ${datasetLabel}`}
+              </span>
             </div>
             <p className="mt-0.5 text-xs text-[#65756B]">
               {mlForecast
-                ? `Last observed price (${formatINR(latestHistoricalPrice)}/q on ${historicalData?.as_of ?? mlForecast.as_of}) → ${horizonDays}-day ${selectedModel} forecast`
-                : 'Connected to /predict, /metrics, and /historical on unified FastAPI backend'}
+                ? `Cutoff ${mlForecast.as_of} (${formatINR(latestHistoricalPrice)}/q) → ${horizonDays}-day ${mlForecast.model} vs Naive baseline`
+                : 'Connected to /predict, /metrics, /historical, /volatility, and /model-comparison'}
             </p>
           </div>
         </div>
@@ -256,18 +333,18 @@ export const PriceForecastingPage: React.FC<PriceForecastingPageProps> = ({
             aria-label="Forecast horizon selector"
             className="inline-flex rounded-full border border-[#192C22]/12 bg-[#F7F9F5] p-1"
           >
-            {([3, 5, 7] as HorizonDays[]).map((h) => (
+            {([3, 5, 7, 10, 14] as HorizonDays[]).map((h) => (
               <button
                 key={h}
                 type="button"
                 onClick={() => onChangeHorizon(h)}
-                className={`rounded-full px-3.5 py-1.5 text-xs font-semibold ${
+                className={`rounded-full px-3 py-1.5 text-xs font-semibold ${
                   horizonDays === h
                     ? 'bg-[#174D35] text-white shadow-xs'
                     : 'text-[#192C22]/75 hover:text-[#192C22]'
                 }`}
               >
-                {h} Days
+                {h}d
               </button>
             ))}
           </div>
@@ -277,7 +354,7 @@ export const PriceForecastingPage: React.FC<PriceForecastingPageProps> = ({
       {/* Unavailable / Offline / Loading States */}
       {loading && (
         <div className="card-surface p-6 text-center text-xs font-medium text-[#65756B]">
-          Loading {selectedModel} forecast and historical dataset observations...
+          Loading {selectedModel} forecast, Naive baseline, and historical volatility...
         </div>
       )}
 
@@ -323,19 +400,80 @@ export const PriceForecastingPage: React.FC<PriceForecastingPageProps> = ({
               <div className="flex flex-wrap items-center gap-4">
                 <span className="inline-flex items-center gap-1.5">
                   <span className="h-0.5 w-5 rounded-full bg-[#247A4B]" />
-                  Historical Dataset (up to {historicalData?.as_of ?? mlForecast.as_of})
+                  Observed History (up to {historicalData?.as_of ?? mlForecast.as_of})
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="h-0.5 w-5 border-t-2 border-dashed border-[#E9A23B]" />
-                  {selectedModel} Forecast ({mlForecast.dates[0]} to{' '}
-                  {mlForecast.dates[mlForecast.dates.length - 1]})
+                  <span className="h-0.5 w-5 border-t-2 border-dashed border-[#F4A340]" />
+                  {mlForecast.model} Forecast
                 </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-0.5 w-5 border-t-2 border-dotted border-[#65756B]" />
+                  Naive Baseline
+                </span>
+                {mlForecast.interval95 && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-4 rounded-xs bg-[#FFE2AD]" />
+                    ARIMA 95% Interval
+                  </span>
+                )}
               </div>
-              <span>
-                Cutoff: {mlForecast.as_of} · Unit: {mlForecast.unit}
-              </span>
+              <span>Cutoff: {mlForecast.as_of} · {mlForecast.unit}</span>
             </div>
           </AnimatedCard>
+
+          {/* Volatility Engine Summary */}
+          {volatility && (
+            <AnimatedCard index={2} hoverLift={false} className="card-surface p-4 sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <Activity className="h-5 w-5 text-[#174D35]" />
+                  <div>
+                    <h3 className="text-sm font-bold text-[#192C22]">
+                      Historical Price Volatility ({volatility.window_days}-Day Window)
+                    </h3>
+                    <p className="text-xs text-[#65756B]">
+                      {volatility.thresholds_note}
+                    </p>
+                  </div>
+                </div>
+                <span
+                  className={`rounded-full px-3 py-1 text-xs font-bold ${
+                    volatility.volatility_level === 'High volatility'
+                      ? 'bg-[#FEF1F0] text-[#DC5B52]'
+                      : volatility.volatility_level === 'Moderate volatility'
+                        ? 'bg-[#FFF8ED] text-[#B87520]'
+                        : 'bg-[#EEF7F1] text-[#174D35]'
+                  }`}
+                >
+                  {volatility.volatility_level} ({volatility.seven_day_volatility_pct}%)
+                </span>
+              </div>
+              <div className="mt-3 grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
+                <div className="rounded-xl bg-[#F7F9F5] p-3">
+                  <p className="text-[#65756B]">7-Day Return Std Dev</p>
+                  <p className="mt-0.5 font-bold text-[#192C22] tabular-nums">
+                    {volatility.seven_day_volatility_pct}%
+                  </p>
+                </div>
+                <div className="rounded-xl bg-[#F7F9F5] p-3">
+                  <p className="text-[#65756B]">Largest Observed Drop</p>
+                  <p className="mt-0.5 font-bold text-[#DC5B52] tabular-nums">
+                    {volatility.largest_observed_drop_pct}%
+                  </p>
+                </div>
+                <div className="rounded-xl bg-[#F7F9F5] p-3">
+                  <p className="text-[#65756B]">Movement Trend</p>
+                  <p className="mt-0.5 font-bold text-[#192C22]">{volatility.price_trend}</p>
+                </div>
+                <div className="rounded-xl bg-[#F7F9F5] p-3">
+                  <p className="text-[#65756B]">Observations</p>
+                  <p className="mt-0.5 font-bold text-[#192C22] tabular-nums">
+                    {volatility.observations} days (as of {volatility.as_of})
+                  </p>
+                </div>
+              </div>
+            </AnimatedCard>
+          )}
 
           {/* Per-Date Forecast Cards */}
           <section aria-label="Per-date forecast cards">
@@ -396,17 +534,175 @@ export const PriceForecastingPage: React.FC<PriceForecastingPageProps> = ({
             </div>
           </section>
 
-          {/* Methodology & Metrics */}
-          <div className="card-surface flex items-start gap-3 border-[#FFE2AD] bg-[#FFF8ED] p-4 text-xs text-[#192C22]/85">
-            <Info className="mt-0.5 h-4.5 w-4.5 shrink-0 text-[#B87520]" />
-            <p className="leading-relaxed">
-              <strong>Historical ML Forecast ({mlForecast.model}):</strong>{' '}
-              Displaying Jan 1–7, 2025 forecast snapshot for {mlForecast.commodity} in{' '}
-              {mlForecast.market} (as of {mlForecast.as_of}). Uses arrival
-              features: {mlForecast.uses_arrivals ? 'Yes (Onion RandomForest)' : 'No'}.
-              {activeMetric &&
-                ` Backtest score (N=${activeMetric.N}): MAE ₹${activeMetric.MAE.toFixed(1)}/q, RMSE ₹${activeMetric.RMSE.toFixed(1)}/q.`}
-            </p>
+          {/* Final 14-Calendar-Day Holdout Evaluation Table */}
+          {holdoutRows.length > 0 && (
+            <div className="card-surface overflow-hidden">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#192C22]/8 px-5 py-3.5">
+                <h3 className="text-sm font-bold text-[#192C22]">
+                  Final 14-Calendar-Day Holdout Evaluation ({commodity} · {market})
+                </h3>
+                <span className="text-[11px] text-[#65756B]">
+                  Forecasts are modeled estimates, not observed market prices.
+                </span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[700px] border-collapse text-left text-xs">
+                  <thead className="bg-[#F7F9F5] text-[#65756B]">
+                    <tr>
+                      <th className="px-4 py-2.5 font-semibold">Model</th>
+                      <th className="px-4 py-2.5 font-semibold">N</th>
+                      <th className="px-4 py-2.5 font-semibold">MAE (₹/q)</th>
+                      <th className="px-4 py-2.5 font-semibold">RMSE (₹/q)</th>
+                      <th className="px-4 py-2.5 font-semibold">MAPE (%)</th>
+                      <th className="px-4 py-2.5 font-semibold">Naive MAE</th>
+                      <th className="px-4 py-2.5 font-semibold">Improvement %</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#192C22]/6">
+                    {holdoutRows
+                      .filter(
+                        (r) =>
+                          r.commodity === commodity &&
+                          r.market === (normalizeToBackendMarket(market) ?? market)
+                      )
+                      .map((row) => (
+                        <tr
+                          key={`holdout-${row.model}`}
+                          className={row.is_best ? 'bg-[#EEF7F1]/75 font-semibold' : 'hover:bg-[#F7F9F5]'}
+                        >
+                          <td className="px-4 py-2.5 text-[#192C22]">
+                            {row.model}
+                            {row.is_best && (
+                              <span className="ml-2 rounded-full bg-[#174D35] px-2 py-0.5 text-[10px] text-[#FFE2AD]">
+                                Best
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-4 py-2.5 tabular-nums">{row.N}</td>
+                          <td className="px-4 py-2.5 tabular-nums">₹{row.MAE.toFixed(2)}</td>
+                          <td className="px-4 py-2.5 tabular-nums">₹{row.RMSE.toFixed(2)}</td>
+                          <td className="px-4 py-2.5 tabular-nums">
+                            {row.MAPE !== null ? `${row.MAPE.toFixed(2)}%` : 'N/A'}
+                          </td>
+                          <td className="px-4 py-2.5 tabular-nums">₹{row.naive_MAE.toFixed(2)}</td>
+                          <td
+                            className={`px-4 py-2.5 font-bold tabular-nums ${
+                              row.improvement_pct > 0
+                                ? 'text-[#174D35]'
+                                : row.improvement_pct < 0
+                                  ? 'text-[#DC5B52]'
+                                  : 'text-[#65756B]'
+                            }`}
+                          >
+                            {row.improvement_pct > 0 ? '+' : ''}
+                            {row.improvement_pct.toFixed(2)}%
+                          </td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* Model Comparison Table */}
+          {pairComparison.length > 0 && datasetId === 'bundled' && (
+            <div className="card-surface overflow-hidden">
+              <div className="border-b border-[#192C22]/8 px-5 py-3.5">
+                <h3 className="text-sm font-bold text-[#192C22]">
+                  Model Comparison vs Naive Baseline ({commodity} · {market})
+                </h3>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[640px] border-collapse text-left text-xs">
+                  <thead className="bg-[#F7F9F5] text-[#65756B]">
+                    <tr>
+                      <th className="px-4 py-2.5 font-semibold">Model</th>
+                      <th className="px-4 py-2.5 font-semibold">Horizon</th>
+                      <th className="px-4 py-2.5 font-semibold">N</th>
+                      <th className="px-4 py-2.5 font-semibold">MAE (₹/q)</th>
+                      <th className="px-4 py-2.5 font-semibold">RMSE (₹/q)</th>
+                      <th className="px-4 py-2.5 font-semibold">Naive MAE</th>
+                      <th className="px-4 py-2.5 font-semibold">Improvement %</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#192C22]/6">
+                    {pairComparison.map((row) => (
+                      <tr
+                        key={row.model}
+                        className={row.is_best ? 'bg-[#EEF7F1]/75 font-semibold' : 'hover:bg-[#F7F9F5]'}
+                      >
+                        <td className="px-4 py-2.5 text-[#192C22]">
+                          {row.model}
+                          {row.is_best && (
+                            <span className="ml-2 rounded-full bg-[#174D35] px-2 py-0.5 text-[10px] text-[#FFE2AD]">
+                              Best
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-4 py-2.5 tabular-nums">{row.horizon_days}d</td>
+                        <td className="px-4 py-2.5 tabular-nums">{row.N}</td>
+                        <td className="px-4 py-2.5 tabular-nums">₹{row.MAE.toFixed(2)}</td>
+                        <td className="px-4 py-2.5 tabular-nums">₹{row.RMSE.toFixed(2)}</td>
+                        <td className="px-4 py-2.5 tabular-nums">₹{row.naive_MAE.toFixed(2)}</td>
+                        <td
+                          className={`px-4 py-2.5 font-bold tabular-nums ${
+                            row.improvement_pct > 0
+                              ? 'text-[#174D35]'
+                              : row.improvement_pct < 0
+                                ? 'text-[#DC5B52]'
+                                : 'text-[#65756B]'
+                          }`}
+                        >
+                          {row.improvement_pct > 0 ? '+' : ''}
+                          {row.improvement_pct.toFixed(2)}%
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* Methodology & Plain-Language Explainers */}
+          <div className="card-surface space-y-2 border-[#FFE2AD] bg-[#FFF8ED] p-4 text-xs text-[#192C22]/85">
+            <div className="flex items-start gap-2.5">
+              <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#B87520]" />
+              <p className="leading-relaxed">
+                <strong>{mlForecast.model} Forecast Notice:</strong>{' '}
+                {mlForecast.disclaimer ?? 'Forecasts are modeled estimates, not observed market prices.'}{' '}
+                Uncertainty: {mlForecast.uncertainty_status ?? 'Unavailable'}.{' '}
+                Uses arrival features: {mlForecast.uses_arrivals ? 'Yes' : 'No (price-only series)'}.
+                Cutoff: {mlForecast.as_of}.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="rounded-xl bg-white/80 p-2.5">
+                <span className="inline-flex items-center gap-1 font-bold text-[#174D35]">
+                  <HelpCircle className="h-3.5 w-3.5" /> Naive &amp; MA7
+                </span>
+                <p className="mt-0.5 text-[11px] text-[#65756B]">
+                  Naive repeats the last observed price; MA7 averages the last 7 days to smooth short-term noise.
+                </p>
+              </div>
+              <div className="rounded-xl bg-white/80 p-2.5">
+                <span className="inline-flex items-center gap-1 font-bold text-[#174D35]">
+                  <HelpCircle className="h-3.5 w-3.5" /> ARIMA &amp; Random Forest
+                </span>
+                <p className="mt-0.5 text-[11px] text-[#65756B]">
+                  ARIMA(1,1,0) models price trend &amp; intervals; Random Forest combines lag prices, rolling means, weekday, and (for Onion) arrivals.
+                </p>
+              </div>
+              <div className="rounded-xl bg-white/80 p-2.5">
+                <span className="inline-flex items-center gap-1 font-bold text-[#174D35]">
+                  <HelpCircle className="h-3.5 w-3.5" /> MAE &amp; RMSE
+                </span>
+                <p className="mt-0.5 text-[11px] text-[#65756B]">
+                  MAE is average absolute error (₹/q); RMSE penalizes larger misses more heavily.
+                </p>
+              </div>
+            </div>
           </div>
         </>
       )}

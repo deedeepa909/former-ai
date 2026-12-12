@@ -13,7 +13,7 @@ export type NavPageId =
   | 'market-recommendation'
   | 'what-if';
 
-export type HorizonDays = 3 | 5 | 7;
+export type HorizonDays = 3 | 5 | 7 | 10 | 14;
 export type SupplyStatus = 'Surplus' | 'Shortage' | 'Balanced';
 
 export interface PriceSeriesPoint {
@@ -21,6 +21,9 @@ export interface PriceSeriesPoint {
   isoDay: number;
   historicalPrice: number | null;
   forecastPrice: number | null;
+  naivePrice?: number | null;
+  intervalLow?: number | null;
+  intervalHigh?: number | null;
   isBoundary?: boolean;
 }
 

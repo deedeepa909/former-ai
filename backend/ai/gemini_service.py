@@ -31,16 +31,37 @@ def stream_gemini_response(
         cp = tool_results["current_price"]
         sd = tool_results["supply_demand"]
         fc = tool_results["forecast"]
-        best = tool_results["market_comparison_10q_rs4"][0]
-        last_fc = fc["forecast_days"][-1]
+        recs = tool_results["market_comparison_10q_rs4"]
+
+        cp_line = (
+            f"- **{cp['commodity']} ({cp['market']}) Modal Price ({cp['last_sample_date']}):** ₹{cp['modal_price_rs_per_q']:,.2f} / quintal *({cp['data_type']})*"
+            if cp.get("available")
+            else f"- **{cp['commodity']} ({cp['market']}) Modal Price:** Data unavailable"
+        )
+        fc_line = (
+            f"- **{fc['horizon_days']}-Day {fc.get('model', 'ML')} Forecast ({fc['forecast_days'][-1]['date']}):** ₹{fc['forecast_days'][-1]['predicted_price_rs_per_q']:,.2f} / quintal"
+            if fc.get("available") and fc.get("forecast_days")
+            else f"- **{fc['horizon_days']}-Day Forecast:** Data unavailable"
+        )
+        sd_line = (
+            f"- **Supply-Demand Status:** {sd['status']} ({sd['mismatch_q']:+g} q, {sd['mismatch_pct']:+.2f}%)"
+            if sd.get("available")
+            else "- **Supply-Demand Status:** Data unavailable"
+        )
+        best_line = (
+            f"- **Top Net Market (10 q @ ₹4/t-km):** {recs[0]['destination']} (₹{recs[0]['net_revenue_rs']:,.0f} net)"
+            if recs
+            else "- **Top Net Market:** Data unavailable"
+        )
+
         msg = (
             "**Gemini API is not connected** (`GEMINI_API_KEY` is not set in `backend/.env`).\n\n"
             "I cannot generate a Gemini AI narrative without credentials, so here are the "
             "**verified deterministic calculations & RAG context** for your current view:\n\n"
-            f"- **{cp['commodity']} ({cp['market']}) Modal Price:** ₹{cp['modal_price_rs_per_q']:,} / quintal *(Illustrative Demo)*\n"
-            f"- **{fc['horizon_days']}-Day Illustrative Forecast ({last_fc['date']}):** ₹{last_fc['predicted_price_rs_per_q']:,} / quintal\n"
-            f"- **Supply-Demand Status:** {sd['status']} ({sd['mismatch_q']:+g} q, {sd['mismatch_pct']:+.2f}%)\n"
-            f"- **Top Net Market (10 q @ ₹4/t-km):** {best['destination']} (₹{best['net_revenue_rs']:,.0f} net)\n\n"
+            f"{cp_line}\n"
+            f"{fc_line}\n"
+            f"{sd_line}\n"
+            f"{best_line}\n\n"
             "Add your `GEMINI_API_KEY` to `backend/.env` and restart the FastAPI server to enable Gemini streaming."
         )
         yield {"type": "token", "content": msg}

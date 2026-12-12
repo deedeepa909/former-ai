@@ -2,9 +2,15 @@ import { Commodity, HorizonDays, Market } from '@/types/market';
 import { apiClient, extractApiError } from './apiClient';
 import { BackendMlMarket, normalizeToBackendMarket } from './marketService';
 
-export type MlModelName = 'ARIMA' | 'RandomForest' | 'MA7' | 'Naive';
+export type MlModelName =
+  | 'SeasonalMA'
+  | 'ARIMA'
+  | 'RandomForest'
+  | 'MA7'
+  | 'Naive';
 
 export const ML_MODELS: readonly MlModelName[] = [
+  'SeasonalMA',
   'ARIMA',
   'RandomForest',
   'MA7',
@@ -12,6 +18,7 @@ export const ML_MODELS: readonly MlModelName[] = [
 ];
 
 export interface MlPredictResponse {
+  dataset_id?: string;
   commodity: Commodity;
   market: BackendMlMarket;
   model: MlModelName;
@@ -20,8 +27,10 @@ export interface MlPredictResponse {
   predicted_prices: number[];
   unit: string;
   interval95: [number, number][] | null;
+  uncertainty_status?: string;
   historical: boolean;
   uses_arrivals: boolean;
+  disclaimer?: string;
 }
 
 export interface MlMetricRecord {
@@ -62,9 +71,14 @@ export async function fetchPrediction(
   market: Market | string,
   days: HorizonDays,
   model: MlModelName,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  datasetId = 'bundled',
+  arrivalChangePct = 0
 ): Promise<PredictOutcome> {
-  const backendMarket = normalizeToBackendMarket(market);
+  const backendMarket =
+    datasetId === 'bundled' || datasetId === 'synthetic'
+      ? normalizeToBackendMarket(market)
+      : normalizeToBackendMarket(market) ?? market;
   if (!backendMarket) {
     return {
       ok: false,
@@ -74,8 +88,15 @@ export async function fetchPrediction(
   }
 
   try {
-    const { data } = await apiClient.get<MlPredictResponse>('/predict', {
-      params: { commodity, market: backendMarket, days, model },
+    const { data } = await apiClient.get<MlPredictResponse>('/api/forecast', {
+      params: {
+        commodity,
+        market: backendMarket,
+        days,
+        model,
+        dataset_id: datasetId,
+        arrival_change_pct: arrivalChangePct,
+      },
       signal,
     });
     return { ok: true, data };
@@ -92,6 +113,42 @@ export async function fetchPrediction(
   }
 }
 
+export interface HoldoutEvaluationRow {
+  dataset_id: string;
+  evaluation_method: string;
+  commodity: string;
+  market: string;
+  model: MlModelName;
+  training_range: string;
+  testing_range: string;
+  forecast_origin: string;
+  horizon_days: number;
+  N: number;
+  MAE: number;
+  RMSE: number;
+  MAPE: number | null;
+  zeros_excluded_from_mape: number;
+  naive_MAE: number;
+  naive_MAPE: number | null;
+  improvement_pct: number;
+  is_best: boolean;
+}
+
+export async function fetchHoldoutEvaluation(
+  datasetId = 'synthetic',
+  signal?: AbortSignal
+): Promise<HoldoutEvaluationRow[]> {
+  try {
+    const { data } = await apiClient.get<{ rows: HoldoutEvaluationRow[] }>(
+      '/api/evaluation/holdout',
+      { params: { dataset_id: datasetId }, signal }
+    );
+    return data.rows;
+  } catch {
+    return [];
+  }
+}
+
 export async function fetchMetrics(
   signal?: AbortSignal
 ): Promise<MlMetricRecord[] | null> {
@@ -105,21 +162,97 @@ export async function fetchMetrics(
   }
 }
 
+export interface VolatilityPoint {
+  date: string;
+  modal_price: number;
+  daily_pct_change: number;
+  rolling_mean: number;
+  rolling_std: number;
+}
+
+export interface VolatilityResponse {
+  commodity: string;
+  market: string;
+  dataset_id: string;
+  window_days: number;
+  observations: number;
+  as_of: string;
+  seven_day_volatility_pct: number;
+  volatility_level: 'Low volatility' | 'Moderate volatility' | 'High volatility';
+  largest_observed_drop_pct: number;
+  price_trend: 'Rising' | 'Falling' | 'Stable';
+  thresholds_note: string;
+  series: VolatilityPoint[];
+}
+
+export interface ModelComparisonRow {
+  commodity: string;
+  market: string;
+  model: MlModelName;
+  horizon_days: number;
+  training_cutoff: string;
+  evaluation_period: string;
+  N: number;
+  MAE: number;
+  RMSE: number;
+  naive_MAE: number;
+  naive_RMSE: number;
+  improvement_pct: number;
+  is_best: boolean;
+}
+
 export async function fetchHistorical(
-  commodity: Commodity,
+  commodity: Commodity | string,
   market: Market | string,
   days = 14,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  datasetId = 'bundled'
 ): Promise<HistoricalResponse | null> {
-  const backendMarket = normalizeToBackendMarket(market);
+  const backendMarket =
+    datasetId === 'bundled' ? normalizeToBackendMarket(market) : market;
   if (!backendMarket) return null;
   try {
     const { data } = await apiClient.get<HistoricalResponse>('/historical', {
-      params: { commodity, market: backendMarket, days },
+      params: { commodity, market: backendMarket, days, dataset_id: datasetId },
       signal,
     });
     return data;
   } catch {
     return null;
+  }
+}
+
+export async function fetchVolatility(
+  commodity: Commodity | string,
+  market: Market | string,
+  window = 7,
+  datasetId = 'bundled',
+  signal?: AbortSignal
+): Promise<VolatilityResponse | null> {
+  const backendMarket =
+    datasetId === 'bundled' ? normalizeToBackendMarket(market) : market;
+  if (!backendMarket) return null;
+  try {
+    const { data } = await apiClient.get<VolatilityResponse>('/volatility', {
+      params: { commodity, market: backendMarket, window, dataset_id: datasetId },
+      signal,
+    });
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchModelComparison(
+  signal?: AbortSignal
+): Promise<ModelComparisonRow[]> {
+  try {
+    const { data } = await apiClient.get<{ rows: ModelComparisonRow[] }>(
+      '/model-comparison',
+      { signal }
+    );
+    return data.rows;
+  } catch {
+    return [];
   }
 }

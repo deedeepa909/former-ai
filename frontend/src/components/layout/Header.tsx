@@ -20,11 +20,14 @@ interface HeaderProps {
   activePage: NavPageId;
   commodity: Commodity;
   market: Market;
+  datasetId: string;
+  importedDatasetLabel?: string | null;
   alerts: AlertItem[];
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
   onChangeCommodity: (c: Commodity) => void;
   onChangeMarket: (m: Market) => void;
+  onChangeDataset: (id: string, label: string) => void;
   onSelectSearchMatch: (c: Commodity, m: Market) => void;
 }
 
@@ -39,11 +42,14 @@ export const Header: React.FC<HeaderProps> = ({
   activePage,
   commodity,
   market,
+  datasetId,
+  importedDatasetLabel,
   alerts,
   sidebarOpen,
   onToggleSidebar,
   onChangeCommodity,
   onChangeMarket,
+  onChangeDataset,
   onSelectSearchMatch,
 }) => {
   const prefersReduced = useReducedMotion();
@@ -177,7 +183,11 @@ export const Header: React.FC<HeaderProps> = ({
               <h1 className="truncate text-base font-bold text-[#192C22] sm:text-lg">
                 {pageTitle}
               </h1>
-              <DemoBadge compact className="hidden md:inline-flex" />
+              <DemoBadge
+                datasetId={datasetId}
+                importedDatasetLabel={importedDatasetLabel}
+                className="hidden md:inline-flex"
+              />
             </div>
           </div>
         </div>
@@ -264,8 +274,33 @@ export const Header: React.FC<HeaderProps> = ({
             </AnimatePresence>
           </div>
 
-          {/* Commodity & Market Selectors */}
+          {/* Dataset, Commodity & Market Selectors */}
           <div className="flex items-center gap-1.5">
+            <label htmlFor="header-dataset" className="sr-only">
+              Select dataset
+            </label>
+            <select
+              id="header-dataset"
+              value={datasetId}
+              onChange={(e) => {
+                const v = e.target.value;
+                if (v === 'bundled') {
+                  onChangeDataset('bundled', 'Karnataka 2023–2024 Historical Dataset');
+                } else if (v === 'synthetic') {
+                  onChangeDataset('synthetic', 'Reproducible Synthetic Dataset (Seed 42)');
+                } else {
+                  onChangeDataset(v, importedDatasetLabel ?? `Imported Dataset (${v})`);
+                }
+              }}
+              className="glass-light h-10 cursor-pointer rounded-full px-3 text-xs font-semibold text-[#174D35] focus:border-[#174D35] focus:outline-none"
+            >
+              <option value="bundled">Historical (2023–2024)</option>
+              <option value="synthetic">Synthetic (Seed 42)</option>
+              {datasetId !== 'bundled' && datasetId !== 'synthetic' && (
+                <option value={datasetId}>{importedDatasetLabel ?? datasetId}</option>
+              )}
+            </select>
+
             <label htmlFor="header-commodity" className="sr-only">
               Select commodity
             </label>
@@ -390,7 +425,7 @@ export const Header: React.FC<HeaderProps> = ({
           {/* Initials Avatar */}
           <div
             className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#174D35] to-[#103D29] text-xs font-bold text-[#FFE2AD] shadow-xs sm:flex"
-            title="AgriPulse Demo Workspace"
+            title="AgriPulse AI Workspace"
             aria-label="User profile initials AP"
           >
             AP
@@ -398,9 +433,13 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       </div>
 
-      {/* Mobile Demo Banner */}
+      {/* Mobile Data Source Banner */}
       <div className="flex justify-center border-t border-[#192C22]/6 bg-[#FFF8ED]/75 px-3 py-1 md:hidden">
-        <DemoBadge compact />
+        <DemoBadge
+          compact
+          datasetId={datasetId}
+          importedDatasetLabel={importedDatasetLabel}
+        />
       </div>
     </header>
   );

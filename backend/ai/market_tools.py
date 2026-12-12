@@ -1,25 +1,25 @@
 """Deterministic agricultural market calculation tools & allowlist navigation."""
 
+from __future__ import annotations
+
+import csv
+from pathlib import Path
 from typing import Any
+
+from services.dataset_service import get_dataset_records, get_synthetic_records
+from services.forecasting_service import generate_forecast
+from services.supply_demand_service import analyze_market_balance, load_market_config
 
 try:
     from ML_MODULE.predict import predict_price as _ml_predict_price
 except Exception:
     _ml_predict_price = None
 
-MARKETS = ["Davanagere", "Bengaluru", "Mysuru"]
-_ML_MARKET_MAP = {
-    "davanagere": "Davangere",
-    "davangere": "Davangere",
-    "chikkamagalore": "Chikkamagalore",
-    "chikkamagaluru": "Chikkamagalore",
-    "chikmagalur": "Chikkamagalore",
-    "mysuru": "Mysore (Bandipalya)",
-    "mysore": "Mysore (Bandipalya)",
-    "mysore (bandipalya)": "Mysore (Bandipalya)",
-}
-COMMODITIES = ["Tomato", "Onion"]
-NAV_PAGES = [
+CLEAN_CSV = Path(__file__).resolve().parent.parent / "ML_MODULE" / "datasets" / "processed" / "clean.csv"
+
+MARKETS: list[str] = ["Davangere", "Chikkamagalore", "Mysore (Bandipalya)"]
+COMMODITIES: list[str] = ["Tomato", "Onion"]
+NAV_PAGES: list[str] = [
     "overview",
     "data-management",
     "price-forecasting",
@@ -28,46 +28,181 @@ NAV_PAGES = [
     "what-if",
 ]
 
-MODAL_PRICES = {
-    "Tomato": {"Davanagere": 2450, "Bengaluru": 2780, "Mysuru": 2610},
-    "Onion": {"Davanagere": 1900, "Bengaluru": 2050, "Mysuru": 2120},
+MARKET_ALIASES: dict[str, str] = {
+    "davangere": "Davangere",
+    "davanagere": "Davangere",
+    "chikkamagalore": "Chikkamagalore",
+    "chikkamagaluru": "Chikkamagalore",
+    "chikmagalur": "Chikkamagalore",
+    "mysore (bandipalya)": "Mysore (Bandipalya)",
+    "mysorebandipalya": "Mysore (Bandipalya)",
+    "mysurubandipalya": "Mysore (Bandipalya)",
+    "mysuru (bandipalya)": "Mysore (Bandipalya)",
+    "mysuru": "Mysore (Bandipalya)",
+    "mysore": "Mysore (Bandipalya)",
 }
 
-EXPECTED_ARRIVALS_Q = {
-    "Tomato": {"Davanagere": 1200, "Bengaluru": 860, "Mysuru": 1000},
-    "Onion": {"Davanagere": 1250, "Bengaluru": 910, "Mysuru": 1050},
+
+def normalize_market(market: str) -> str | None:
+    """Normalize market aliases to exact backend identifiers.
+    Never maps Bengaluru to Chikkamagalore."""
+    key = market.strip().lower()
+    if key in ("bengaluru", "bangalore"):
+        return None
+    return MARKET_ALIASES.get(key)
+
+
+EXPECTED_ARRIVALS_Q: dict[str, dict[str, float]] = {
+    "Tomato": {"Davangere": 1200, "Chikkamagalore": 950, "Mysore (Bandipalya)": 1000},
+    "Onion": {"Davangere": 1250, "Chikkamagalore": 980, "Mysore (Bandipalya)": 1050},
 }
 
-BASE_DEMAND_Q = 1000
-OPENING_STOCK_Q = 100
-TARGET_CLOSING_STOCK_Q = 100
+BASE_DEMAND_Q = 1000.0
+OPENING_STOCK_Q = 100.0
+TARGET_CLOSING_STOCK_Q = 100.0
 
-HISTORICAL_OFFSETS = [-420, -350, -375, -235, -290, -200, -180, -240, -90, -65, -165, -85, 0]
-FORECAST_OFFSETS = [45, 28, 90, 65, 105, 155, 130]
-DISTANCE_MATRIX_KM = [
-    [0, 265, 310],
-    [265, 0, 145],
-    [310, 145, 0],
+# Symmetric approximate road distances in km indexed by MARKETS order
+DISTANCE_MATRIX_KM: list[list[float]] = [
+    [0, 155, 310],
+    [155, 0, 175],
+    [310, 175, 0],
 ]
 
 
-def getCurrentMarketPrice(commodity: str, market: str) -> dict[str, Any]:
-    price = MODAL_PRICES.get(commodity, MODAL_PRICES["Tomato"]).get(market, 2450)
+def _load_clean_csv_records(commodity: str, market: str) -> list[dict[str, Any]]:
+    if not CLEAN_CSV.exists():
+        return []
+    rows: list[dict[str, Any]] = []
+    with CLEAN_CSV.open(newline="", encoding="utf-8") as f:
+        for r in csv.DictReader(f):
+            if r.get("Commodity") == commodity and r.get("Market") == market:
+                rows.append(
+                    {
+                        "date": r["Date"],
+                        "price_rs_per_q": float(r["Modal_Price"]),
+                    }
+                )
+    rows.sort(key=lambda x: x["date"])
+    return rows
+
+
+def getCurrentMarketPrice(
+    commodity: str,
+    market: str,
+    dataset_id: str = "bundled",
+) -> dict[str, Any]:
+    if dataset_id == "synthetic":
+        norm_m = normalize_market(market)
+        if norm_m is None or commodity not in COMMODITIES:
+            return {
+                "available": False,
+                "status": "Data unavailable",
+                "commodity": commodity,
+                "market": market,
+                "modal_price_rs_per_q": None,
+                "last_sample_date": None,
+                "data_type": "Reproducible Synthetic Dataset",
+            }
+        recs, meta = get_synthetic_records(commodity=commodity, market=norm_m, impute=True)
+        if not recs:
+            return {
+                "available": False,
+                "status": "Data unavailable",
+                "commodity": commodity,
+                "market": norm_m,
+                "modal_price_rs_per_q": None,
+                "last_sample_date": None,
+                "data_type": "Reproducible Synthetic Dataset",
+            }
+        last = recs[-1]
+        return {
+            "available": True,
+            "status": "Available",
+            "commodity": commodity,
+            "market": norm_m,
+            "modal_price_rs_per_q": float(last["modal_price_inr_per_q"]),
+            "last_sample_date": last["date"],
+            "data_type": f"Reproducible Synthetic Dataset (Seed {meta.get('seed', 42)})",
+        }
+
+    if dataset_id != "bundled":
+        norm_m = normalize_market(market) or market.strip()
+        recs = get_dataset_records(dataset_id, commodity=commodity, market=norm_m)
+        if not recs:
+            return {
+                "available": False,
+                "status": "Data unavailable",
+                "commodity": commodity,
+                "market": market,
+                "modal_price_rs_per_q": None,
+                "last_sample_date": None,
+                "data_type": f"Imported Dataset ({dataset_id})",
+            }
+        last = recs[-1]
+        return {
+            "available": True,
+            "status": "Available",
+            "commodity": commodity,
+            "market": norm_m,
+            "modal_price_rs_per_q": float(last["modal_price_inr_per_q"]),
+            "last_sample_date": last["date"],
+            "data_type": f"Imported Dataset ({dataset_id})",
+        }
+
+    norm_m = normalize_market(market)
+    if norm_m is None or commodity not in COMMODITIES:
+        return {
+            "available": False,
+            "status": "Data unavailable",
+            "commodity": commodity,
+            "market": market,
+            "modal_price_rs_per_q": None,
+            "last_sample_date": None,
+            "data_type": "Historical Dataset (clean.csv)",
+        }
+
+    rows = _load_clean_csv_records(commodity, norm_m)
+    if not rows:
+        return {
+            "available": False,
+            "status": "Data unavailable",
+            "commodity": commodity,
+            "market": norm_m,
+            "modal_price_rs_per_q": None,
+            "last_sample_date": None,
+            "data_type": "Historical Dataset (clean.csv)",
+        }
+
+    last = rows[-1]
     return {
+        "available": True,
+        "status": "Available",
         "commodity": commodity,
-        "market": market,
-        "modal_price_rs_per_q": price,
-        "last_sample_date": "13 June",
-        "data_type": "Illustrative Demo",
+        "market": norm_m,
+        "modal_price_rs_per_q": last["price_rs_per_q"],
+        "last_sample_date": last["date"],
+        "data_type": "Historical Dataset (clean.csv)",
     }
 
 
-def getHistoricalPrices(commodity: str, market: str) -> list[dict[str, Any]]:
-    modal = getCurrentMarketPrice(commodity, market)["modal_price_rs_per_q"]
-    return [
-        {"date": f"Jun {idx + 1}", "price_rs_per_q": modal + off}
-        for idx, off in enumerate(HISTORICAL_OFFSETS)
-    ]
+def getHistoricalPrices(
+    commodity: str,
+    market: str,
+    days: int = 14,
+    dataset_id: str = "bundled",
+) -> list[dict[str, Any]]:
+    if dataset_id != "bundled":
+        norm_m = normalize_market(market) or market.strip()
+        recs = get_dataset_records(dataset_id, commodity=commodity, market=norm_m)
+        return [
+            {"date": r["date"], "price_rs_per_q": float(r["modal_price_inr_per_q"])}
+            for r in recs[-days:]
+        ]
+
+    norm_m = normalize_market(market)
+    if norm_m is None or commodity not in COMMODITIES:
+        return []
+    return _load_clean_csv_records(commodity, norm_m)[-days:]
 
 
 def getPriceForecast(
@@ -75,15 +210,39 @@ def getPriceForecast(
     market: str,
     horizon_days: int = 7,
     model: str = "ARIMA",
+    dataset_id: str = "bundled",
 ) -> dict[str, Any]:
-    h = horizon_days if horizon_days in (3, 5, 7) else 7
-    ml_market = _ML_MARKET_MAP.get(market.strip().lower())
-    if _ml_predict_price is not None and ml_market is not None and commodity in ("Tomato", "Onion"):
-        try:
-            res = _ml_predict_price(commodity=commodity, market=ml_market, days=h, model=model)
-            prices = res["predicted_prices"]
-            base = prices[0] if prices else 0.0
-            cards = [
+    h = horizon_days if horizon_days in (3, 5, 7, 10, 14) else 7
+    norm_m = normalize_market(market) if dataset_id in ("bundled", "synthetic") else (normalize_market(market) or market.strip())
+    if norm_m is None or (dataset_id in ("bundled", "synthetic") and commodity not in COMMODITIES):
+        return {
+            "available": False,
+            "status": "Data unavailable",
+            "commodity": commodity,
+            "market": market,
+            "horizon_days": h,
+            "forecast_days": [],
+            "note": "Data unavailable: no trained model for this market.",
+        }
+    try:
+        res = generate_forecast(
+            dataset_id=dataset_id,
+            commodity=commodity,
+            market=norm_m,
+            days=h,
+            model=model,
+        )
+        prices = res["predicted_prices"]
+        base = prices[0] if prices else 0.0
+        return {
+            "available": True,
+            "status": "Available",
+            "commodity": commodity,
+            "market": norm_m,
+            "model": res["model"],
+            "as_of": res["as_of"],
+            "horizon_days": h,
+            "forecast_days": [
                 {
                     "date": dt,
                     "predicted_price_rs_per_q": round(p, 2),
@@ -91,41 +250,20 @@ def getPriceForecast(
                     "delta_pct": round(((p - base) / base) * 100, 2) if base else 0.0,
                 }
                 for dt, p in zip(res["dates"], prices)
-            ]
-            return {
-                "commodity": commodity,
-                "market": ml_market,
-                "model": model,
-                "as_of": res["as_of"],
-                "horizon_days": h,
-                "forecast_days": cards,
-                "source": "ML_MODULE historical forecast (Jan 1-7, 2025)",
-            }
-        except Exception:
-            pass
-
-    modal = getCurrentMarketPrice(commodity, market)["modal_price_rs_per_q"]
-    cards = []
-    for i in range(h):
-        off = FORECAST_OFFSETS[i]
-        pred = modal + off
-        cards.append(
-            {
-                "date": f"Jun {14 + i}",
-                "predicted_price_rs_per_q": pred,
-                "delta_rs": off,
-                "delta_pct": round((off / modal) * 100, 2) if modal else 0.0,
-            }
-        )
-    return {
-        "commodity": commodity,
-        "market": market,
-        "horizon_days": h,
-        "mae_rs_per_q": 48,
-        "rmse_rs_per_q": 63,
-        "forecast_days": cards,
-        "note": "Forecast unavailable for this market in 2023-2024 ML models; showing illustrative demo offsets.",
-    }
+            ],
+            "uncertainty_status": res.get("uncertainty_status"),
+            "source": f"{dataset_id} ({res['model']})",
+        }
+    except ValueError as exc:
+        return {
+            "available": False,
+            "status": "Data unavailable",
+            "commodity": commodity,
+            "market": norm_m,
+            "horizon_days": h,
+            "forecast_days": [],
+            "note": f"Data unavailable: {exc}",
+        }
 
 
 def getSupplyDemand(
@@ -134,7 +272,24 @@ def getSupplyDemand(
     arrivals_delta_pct: float = 0.0,
     demand_delta_pct: float = 0.0,
 ) -> dict[str, Any]:
-    base_arrivals = EXPECTED_ARRIVALS_Q.get(commodity, EXPECTED_ARRIVALS_Q["Tomato"]).get(market, 1200)
+    norm_m = normalize_market(market)
+    if norm_m is None or commodity not in EXPECTED_ARRIVALS_Q:
+        return {
+            "available": False,
+            "commodity": commodity,
+            "market": market,
+            "expected_arrivals_q": None,
+            "estimated_demand_q": None,
+            "opening_stock_q": None,
+            "target_closing_stock_q": None,
+            "available_supply_q": None,
+            "net_requirement_q": None,
+            "mismatch_q": None,
+            "mismatch_pct": None,
+            "status": "Data unavailable",
+        }
+
+    base_arrivals = EXPECTED_ARRIVALS_Q[commodity][norm_m]
     arrivals = base_arrivals * (1.0 + arrivals_delta_pct / 100.0)
     demand = BASE_DEMAND_Q * (1.0 + demand_delta_pct / 100.0)
     supply = arrivals + OPENING_STOCK_Q
@@ -143,8 +298,9 @@ def getSupplyDemand(
     mismatch_pct = (100.0 * mismatch / req) if req != 0 else 0.0
     status = "Balanced" if abs(mismatch) < 1e-9 else ("Surplus" if mismatch > 0 else "Shortage")
     return {
+        "available": True,
         "commodity": commodity,
-        "market": market,
+        "market": norm_m,
         "expected_arrivals_q": round(arrivals, 2),
         "estimated_demand_q": round(demand, 2),
         "opening_stock_q": OPENING_STOCK_Q,
@@ -163,14 +319,28 @@ def calculateTransportCost(
     quantity_quintals: float = 10.0,
     rate_rs_per_tonne_km: float = 4.0,
 ) -> dict[str, Any]:
-    i = MARKETS.index(origin) if origin in MARKETS else 0
-    j = MARKETS.index(destination) if destination in MARKETS else 0
+    norm_orig = normalize_market(origin)
+    norm_dest = normalize_market(destination)
+    if norm_orig is None or norm_dest is None:
+        return {
+            "available": False,
+            "status": "Data unavailable",
+            "origin": origin,
+            "destination": destination,
+            "distance_km": None,
+            "tonnes": quantity_quintals / 10.0,
+            "transport_cost_rs": None,
+        }
+    i = MARKETS.index(norm_orig)
+    j = MARKETS.index(norm_dest)
     distance_km = DISTANCE_MATRIX_KM[i][j]
     tonnes = quantity_quintals / 10.0
     cost = distance_km * rate_rs_per_tonne_km * tonnes
     return {
-        "origin": origin,
-        "destination": destination,
+        "available": True,
+        "status": "Available",
+        "origin": norm_orig,
+        "destination": norm_dest,
         "distance_km": distance_km,
         "tonnes": tonnes,
         "transport_cost_rs": round(cost, 2),
@@ -183,13 +353,28 @@ def calculateNetRevenue(
     destination: str,
     quantity_quintals: float = 10.0,
     rate_rs_per_tonne_km: float = 4.0,
+    dataset_id: str = "bundled",
 ) -> dict[str, Any]:
-    price = getCurrentMarketPrice(commodity, destination)["modal_price_rs_per_q"]
-    gross = price * quantity_quintals
+    cp = getCurrentMarketPrice(commodity, destination, dataset_id=dataset_id)
     t_info = calculateTransportCost(origin, destination, quantity_quintals, rate_rs_per_tonne_km)
-    net = gross - t_info["transport_cost_rs"]
+    if not cp["available"] or not t_info["available"]:
+        return {
+            "available": False,
+            "status": "Data unavailable",
+            "destination": destination,
+            "price_rs_per_q": None,
+            "distance_km": t_info["distance_km"],
+            "gross_revenue_rs": None,
+            "transport_cost_rs": t_info["transport_cost_rs"],
+            "net_revenue_rs": None,
+        }
+    price = float(cp["modal_price_rs_per_q"])
+    gross = price * quantity_quintals
+    net = gross - float(t_info["transport_cost_rs"])
     return {
-        "destination": destination,
+        "available": True,
+        "status": "Available",
+        "destination": cp["market"],
         "price_rs_per_q": price,
         "distance_km": t_info["distance_km"],
         "gross_revenue_rs": round(gross, 2),
@@ -203,13 +388,24 @@ def compareMarkets(
     origin: str,
     quantity_quintals: float = 10.0,
     rate_rs_per_tonne_km: float = 4.0,
+    dataset_id: str = "bundled",
 ) -> list[dict[str, Any]]:
+    if normalize_market(origin) is None:
+        return []
     rows = [
-        calculateNetRevenue(commodity, origin, dest, quantity_quintals, rate_rs_per_tonne_km)
+        calculateNetRevenue(
+            commodity,
+            origin,
+            dest,
+            quantity_quintals,
+            rate_rs_per_tonne_km,
+            dataset_id=dataset_id,
+        )
         for dest in MARKETS
     ]
-    rows.sort(key=lambda r: (-r["net_revenue_rs"], r["distance_km"]))
-    return rows
+    available_rows = [r for r in rows if r["available"]]
+    available_rows.sort(key=lambda r: (-float(r["net_revenue_rs"]), float(r["distance_km"])))
+    return available_rows
 
 
 def runWhatIfSimulation(
@@ -228,22 +424,25 @@ def runWhatIfSimulation(
 def getDatasetSummary(dashboard_context: dict[str, Any]) -> dict[str, Any]:
     csv_summary = dashboard_context.get("csvSummary")
     if csv_summary:
-        return {"uploaded_csv": csv_summary, "demo_records_count": 2450}
+        return {"uploaded_csv": csv_summary, "bundled_records_count": 2634}
     return {
         "uploaded_csv": None,
-        "demo_records_count": 2450,
-        "note": "No user-approved uploaded CSV summary shared; using illustrative demo dataset.",
+        "bundled_records_count": 2634,
+        "note": "Using Karnataka 2023-2024 historical dataset (clean.csv).",
     }
 
 
 def explainCurrentChart(dashboard_context: dict[str, Any]) -> str:
     page = dashboard_context.get("activePage", "overview")
     commodity = dashboard_context.get("commodity", "Tomato")
-    market = dashboard_context.get("market", "Davanagere")
+    market = dashboard_context.get("market", "Davangere")
     horizon = dashboard_context.get("horizonDays", 7)
+    norm_m = normalize_market(str(market))
+    if norm_m is None:
+        return f"Active page '{page}' has {commodity} in {market}, where 2023-2024 ML data is unavailable."
     return (
-        f"Active page '{page}' shows {commodity} in {market} with a {horizon}-day "
-        "illustrative forecast horizon connected at the Jun 13 sample boundary."
+        f"Active page '{page}' shows {commodity} in {norm_m} with a {horizon}-day "
+        "forecast connected at the 2024-12-31 historical cutoff."
     )
 
 
@@ -269,9 +468,9 @@ def build_allowlist_actions(message: str) -> list[dict[str, Any]]:
             if c.lower() in q:
                 actions.append({"type": "set_commodity", "payload": {"commodity": c}})
                 break
-        for m in MARKETS:
-            if m.lower() in q:
-                actions.append({"type": "set_market", "payload": {"market": m}})
+        for alias, canonical in MARKET_ALIASES.items():
+            if alias in q:
+                actions.append({"type": "set_market", "payload": {"market": canonical}})
                 break
         if "seven" in q or "7 day" in q or "7-day" in q:
             actions.append({"type": "set_horizon", "payload": {"horizon": 7}})

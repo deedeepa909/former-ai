@@ -23,6 +23,8 @@ import {
 import { MarketPriceComparisonChart } from '@/components/charts/MarketPriceComparisonChart';
 import { PriceTrendChart } from '@/components/charts/PriceTrendChart';
 import { SupplyDemandBarChart } from '@/components/charts/SupplyDemandBarChart';
+import { LiveMarketBoard } from '@/components/mandi/LiveMarketBoard';
+import { formatISTTimestamp } from '@/utils/formatters';
 import { MetricCard } from '@/components/common/MetricCard';
 import { StatusPill } from '@/components/common/StatusPill';
 import { CinematicHero } from '@/components/hero/CinematicHero';
@@ -67,6 +69,8 @@ interface OverviewPageProps {
   onChangeHorizon: (h: HorizonDays) => void;
   onNavigate: (page: NavPageId) => void;
   alerts: AlertItem[];
+  datasetId?: string;
+  datasetLabel?: string;
 }
 
 export const OverviewPage: React.FC<OverviewPageProps> = ({
@@ -76,6 +80,8 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
   onChangeHorizon,
   onNavigate,
   alerts,
+  datasetId = 'bundled',
+  datasetLabel = 'Karnataka 2023–2024 Historical Dataset',
 }) => {
   const [mlForecast, setMlForecast] = useState<MlPredictResponse | null>(null);
   const [historicalData, setHistoricalData] = useState<HistoricalResponse | null>(null);
@@ -87,24 +93,24 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
     setMlForecast(null);
     setHistoricalData(null);
 
-    void fetchPrediction(commodity, market, horizonDays, 'ARIMA', controller.signal)
+    void fetchPrediction(commodity, market, horizonDays, 'SeasonalMA', controller.signal, datasetId)
       .then((res) => {
         if (!controller.signal.aborted && res.ok) {
           setMlForecast(res.data);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
 
-    void fetchHistorical(commodity, market, 14, controller.signal)
+    void fetchHistorical(commodity, market, 14, controller.signal, datasetId)
       .then((hist) => {
         if (!controller.signal.aborted) {
           setHistoricalData(hist);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
 
     return () => controller.abort();
-  }, [commodity, market, horizonDays]);
+  }, [commodity, market, horizonDays, datasetId]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -114,7 +120,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
           setMandiOutcome(res);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
     return () => controller.abort();
   }, [commodity, mandiRefreshTick]);
 
@@ -137,9 +143,9 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
 
   const sevenDayPrice = mlForecast
     ? Math.round(
-        mlForecast.predicted_prices[mlForecast.predicted_prices.length - 1] ??
-          modalPrice
-      )
+      mlForecast.predicted_prices[mlForecast.predicted_prices.length - 1] ??
+      modalPrice
+    )
     : getPredictedPriceForHorizon(commodity, market, 7);
   const sevenDayDelta = sevenDayPrice - modalPrice;
 
@@ -179,7 +185,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
   const activeModeLabel = matchedMandiRecord
     ? `Government Market Report (${matchedMandiRecord.report_date})`
     : mlForecast
-      ? `Historical ML Forecast (as of ${mlForecast.as_of})`
+      ? `${datasetId === 'synthetic' ? 'Synthetic Dataset' : datasetId === 'bundled' ? 'Historical ML Forecast' : 'Imported Dataset'} (as of ${mlForecast.as_of})`
       : 'Demo / Offline Mode';
 
   const histSpark = priceSeries
@@ -228,7 +234,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
             <span className="text-[#192C22]">
               <strong>{mandiOutcome.data.source}:</strong> {matchedMandiRecord.market} ·{' '}
               {matchedMandiRecord.variety ?? 'Standard'} ({matchedMandiRecord.grade ?? 'FAQ'}) ·{' '}
-              ₹{Math.round(matchedMandiRecord.modal_price)}/q · Fetched {mandiOutcome.data.fetched_at}
+              ₹{Math.round(matchedMandiRecord.modal_price)}/q · Fetched {formatISTTimestamp(mandiOutcome.data.fetched_at)}
               {mandiOutcome.data.fallback ? ' (Cached fallback)' : ''}
             </span>
           ) : mandiOutcome && !mandiOutcome.ok ? (
@@ -263,7 +269,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
               format={(n) => formatIndianNumber(n, 0)}
             />
           }
-          annotation={historicalData ? 'clean.csv (2023–2024)' : 'Illustrative dataset records'}
+          annotation={historicalData ? datasetLabel : 'Illustrative dataset records'}
           icon={Database}
           tone="olive"
         />
@@ -337,6 +343,9 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
         />
       </section>
 
+      {/* Live Mandi Market Price Board (AGMARKNET) */}
+      <LiveMarketBoard />
+
       {/* Primary Charts Row: Trend + Market Comparison */}
       <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         <AnimatedCard
@@ -364,11 +373,10 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                   key={h}
                   type="button"
                   onClick={() => onChangeHorizon(h)}
-                  className={`rounded-full px-3 py-1 text-xs font-semibold ${
-                    horizonDays === h
-                      ? 'bg-[#174D35] text-white shadow-xs'
-                      : 'text-[#192C22]/70 hover:text-[#192C22]'
-                  }`}
+                  className={`rounded-full px-3 py-1 text-xs font-semibold ${horizonDays === h
+                    ? 'bg-[#174D35] text-white shadow-xs'
+                    : 'text-[#192C22]/70 hover:text-[#192C22]'
+                    }`}
                 >
                   {h}d
                 </button>

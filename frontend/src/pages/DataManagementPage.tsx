@@ -3,11 +3,19 @@ import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   AlertCircle,
   CheckCircle2,
+  Database,
   Download,
   FileSpreadsheet,
+  RotateCcw,
   ShieldCheck,
   UploadCloud,
 } from 'lucide-react';
+import {
+  DatasetImportResponse,
+  generateSyntheticDataset,
+  getExportDatasetCsvUrl,
+  importDatasetCsv,
+} from '../services/datasetService';
 import {
   AnimatedButton,
   AnimatedCard,
@@ -22,12 +30,16 @@ interface DataManagementPageProps {
   onPreviewChange?: (preview: CsvPreviewResult | null) => void;
   shareCsvWithAi?: boolean;
   onToggleShareCsvWithAi?: (share: boolean) => void;
+  activeDatasetId?: string;
+  onActivateDataset?: (datasetId: string, label: string) => void;
 }
 
 export const DataManagementPage: React.FC<DataManagementPageProps> = ({
   onPreviewChange,
   shareCsvWithAi = false,
   onToggleShareCsvWithAi,
+  activeDatasetId = 'bundled',
+  onActivateDataset,
 }) => {
   const prefersReduced = useReducedMotion();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -35,11 +47,42 @@ export const DataManagementPage: React.FC<DataManagementPageProps> = ({
   const [isParsing, setIsParsing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [preview, setPreview] = useState<CsvPreviewResult | null>(null);
+  const [rawCsvText, setRawCsvText] = useState<string>('');
+  const [priceUnit, setPriceUnit] = useState<'quintal' | 'per_kg' | 'per_tonne'>('quintal');
+  const [arrivalUnit, setArrivalUnit] = useState<'quintal' | 'tonnes' | 'kg'>('quintal');
+  const [isImporting, setIsImporting] = useState(false);
+  const [importResult, setImportResult] = useState<DatasetImportResponse | null>(null);
+  const [synSeed, setSynSeed] = useState<string>('42');
+  const [synGenerating, setSynGenerating] = useState(false);
+  const [synMeta, setSynMeta] = useState<Record<string, unknown> | null>(null);
+
+  const handleGenerateSynthetic = async () => {
+    const seedNum = Number(synSeed) || 42;
+    setSynGenerating(true);
+    setError(null);
+    try {
+      const res = await generateSyntheticDataset(seedNum);
+      setSynMeta(res.metadata);
+      onActivateDataset?.('synthetic', `Reproducible Synthetic Dataset (Seed ${seedNum})`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Synthetic dataset generation failed.');
+    } finally {
+      setSynGenerating(false);
+    }
+  };
 
   const handleFile = async (file: File) => {
     setIsParsing(true);
     setError(null);
+    setImportResult(null);
     const outcome = await parseAndValidateCsvFile(file);
+    if (outcome.ok) {
+      try {
+        setRawCsvText(await file.text());
+      } catch {
+        setRawCsvText('');
+      }
+    }
     setIsParsing(false);
 
     if (!outcome.ok) {
@@ -50,6 +93,26 @@ export const DataManagementPage: React.FC<DataManagementPageProps> = ({
     }
     setPreview(outcome.data);
     onPreviewChange?.(outcome.data);
+  };
+
+  const handleImportToBackend = async () => {
+    if (!preview || !rawCsvText) return;
+    setIsImporting(true);
+    setError(null);
+    try {
+      const res = await importDatasetCsv({
+        file_name: preview.fileName,
+        csv_text: rawCsvText,
+        price_unit: priceUnit,
+        arrival_unit: arrivalUnit,
+      });
+      setImportResult(res);
+      onActivateDataset?.(res.dataset_id, `${res.name} (${res.accepted_rows} rows)`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Backend CSV import failed.');
+    } finally {
+      setIsImporting(false);
+    }
   };
 
   const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -137,8 +200,105 @@ export const DataManagementPage: React.FC<DataManagementPageProps> = ({
             <Download className="h-3.5 w-3.5" />
             Download sample.csv
           </a>
+          {activeDatasetId !== 'bundled' && (
+            <button
+              type="button"
+              onClick={() => {
+                setImportResult(null);
+                onActivateDataset?.('bundled', 'Karnataka 2023–2024 Historical Dataset');
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#DC5B52]/30 bg-white px-4 py-2 text-xs font-semibold text-[#DC5B52] hover:bg-[#FEF1F0]"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Reset to Bundled Dataset
+            </button>
+          )}
         </div>
       </AnimatedCard>
+
+      {/* Reproducible Synthetic Dataset Generator (Seeded) */}
+      <div className="card-surface flex flex-wrap items-center justify-between gap-3 border-[#C6E6D0] bg-[#EEF7F1]/55 p-4 text-xs">
+        <div>
+          <h3 className="text-sm font-bold text-[#192C22]">
+            Reproducible Synthetic Dataset Generator (2024–2025)
+          </h3>
+          <p className="mt-0.5 text-[#65756B]">
+            Generates 2 years of seeded daily Tomato &amp; Onion data (Davangere, Chikkamagalore, Mysore Bandipalya) with ~3% missing values &amp; ≤3-day forward-fill.
+          </p>
+          {synMeta && (
+            <p className="mt-1 font-semibold text-[#174D35]">
+              Generated {String(synMeta.total_rows)} rows (Seed {String(synMeta.seed)}, Imputed {String(synMeta.imputed_values ?? 0)}, Excluded {String(synMeta.excluded_rows ?? 0)}).
+            </p>
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          <label className="inline-flex items-center gap-1.5 font-semibold text-[#192C22]">
+            Seed:
+            <input
+              type="number"
+              value={synSeed}
+              onChange={(e) => setSynSeed(e.target.value)}
+              className="h-9 w-20 rounded-full border border-[#192C22]/15 bg-white px-3 text-xs font-bold tabular-nums"
+            />
+          </label>
+          <AnimatedButton
+            type="button"
+            onClick={handleGenerateSynthetic}
+            disabled={synGenerating}
+            className="rounded-full bg-[#174D35] px-4 py-2 text-xs font-semibold text-white hover:bg-[#103D29] disabled:opacity-60"
+          >
+            {synGenerating ? 'Generating...' : 'Generate & Use Synthetic'}
+          </AnimatedButton>
+        </div>
+      </div>
+
+      {/* Unit Standardization & Sample Datasets Strip */}
+      <div className="card-surface flex flex-wrap items-center justify-between gap-3 p-4 text-xs">
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="inline-flex items-center gap-1.5 font-semibold text-[#192C22]">
+            Price Unit:
+            <select
+              value={priceUnit}
+              onChange={(e) => setPriceUnit(e.target.value as 'quintal' | 'per_kg' | 'per_tonne')}
+              className="rounded-full border border-[#192C22]/15 bg-[#F7F9F5] px-3 py-1 font-medium"
+            >
+              <option value="quintal">₹ / quintal (standard)</option>
+              <option value="per_kg">₹ / kg (×100)</option>
+              <option value="per_tonne">₹ / tonne (÷10)</option>
+            </select>
+          </label>
+          <label className="inline-flex items-center gap-1.5 font-semibold text-[#192C22]">
+            Arrival Unit:
+            <select
+              value={arrivalUnit}
+              onChange={(e) => setArrivalUnit(e.target.value as 'quintal' | 'tonnes' | 'kg')}
+              className="rounded-full border border-[#192C22]/15 bg-[#F7F9F5] px-3 py-1 font-medium"
+            >
+              <option value="quintal">quintals (standard)</option>
+              <option value="tonnes">tonnes (×10)</option>
+              <option value="kg">kg (÷100)</option>
+            </select>
+          </label>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-semibold text-[#65756B]">Test Samples:</span>
+          {[
+            ['valid_agricultural_data.csv', 'Valid CSV'],
+            ['missing_values_example.csv', 'Missing Values'],
+            ['duplicate_records_example.csv', 'Duplicates'],
+            ['unit_conversion_example.csv', 'Unit Conversion'],
+          ].map(([file, label]) => (
+            <a
+              key={file}
+              href={`./samples/${file}`}
+              download={file}
+              className="rounded-full border border-[#192C22]/12 bg-[#F7F9F5] px-2.5 py-1 text-[11px] font-semibold text-[#174D35] hover:bg-[#EEF7F1]"
+            >
+              {label}
+            </a>
+          ))}
+        </div>
+      </div>
 
       {/* Illustrated Drop Zone */}
       <AnimatedCard index={1} hoverLift={false}>
@@ -341,6 +501,15 @@ export const DataManagementPage: React.FC<DataManagementPageProps> = ({
                   <span className="text-xs text-[#65756B]">
                     {preview.headers.length} columns
                   </span>
+                  <AnimatedButton
+                    type="button"
+                    onClick={handleImportToBackend}
+                    disabled={isImporting}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-[#174D35] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#103D29] disabled:opacity-60"
+                  >
+                    <Database className="h-3.5 w-3.5 text-[#FFE2AD]" />
+                    {isImporting ? 'Normalizing & Storing...' : 'Import & Use Dataset'}
+                  </AnimatedButton>
                 </div>
               </div>
               <div className="max-h-96 overflow-auto">
@@ -396,6 +565,66 @@ export const DataManagementPage: React.FC<DataManagementPageProps> = ({
           </motion.section>
         )}
       </AnimatePresence>
+
+      {/* Backend SQLite Import & Data Quality Dashboard */}
+      {importResult && (
+        <div className="card-surface space-y-3 border-[#C6E6D0] bg-[#EEF7F1]/60 p-5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="rounded-full bg-[#174D35] px-2.5 py-0.5 text-[11px] font-bold text-[#FFE2AD]">
+                Active Dataset: {importResult.dataset_id}
+              </span>
+              <h3 className="mt-1.5 text-sm font-bold text-[#192C22]">
+                Cleaned &amp; Normalized in SQLite ({importResult.accepted_rows} / {importResult.total_rows} rows accepted)
+              </h3>
+            </div>
+            <a
+              href={getExportDatasetCsvUrl(importResult.dataset_id)}
+              download={`${importResult.dataset_id}_cleaned.csv`}
+              className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-2 font-semibold text-[#174D35] shadow-xs hover:bg-[#F5F8F5]"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Download Cleaned CSV
+            </a>
+          </div>
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-7">
+            <div className="rounded-xl bg-white p-2.5">
+              <p className="text-[#65756B]">Accepted</p>
+              <p className="font-bold text-[#174D35]">{importResult.accepted_rows}</p>
+            </div>
+            <div className="rounded-xl bg-white p-2.5">
+              <p className="text-[#65756B]">Rejected</p>
+              <p className="font-bold text-[#DC5B52]">{importResult.rejected_rows}</p>
+            </div>
+            <div className="rounded-xl bg-white p-2.5">
+              <p className="text-[#65756B]">Missing Arrivals</p>
+              <p className="font-bold text-[#B87520]">{importResult.missing_values}</p>
+            </div>
+            <div className="rounded-xl bg-white p-2.5">
+              <p className="text-[#65756B]">Duplicates Removed</p>
+              <p className="font-bold text-[#192C22]">{importResult.duplicate_rows}</p>
+            </div>
+            <div className="rounded-xl bg-white p-2.5">
+              <p className="text-[#65756B]">Unit Conversions</p>
+              <p className="font-bold text-[#174D35]">{importResult.unit_conversions}</p>
+            </div>
+            <div className="rounded-xl bg-white p-2.5">
+              <p className="text-[#65756B]">Outliers Flagged</p>
+              <p className="font-bold text-[#B87520]">{importResult.outlier_count}</p>
+            </div>
+            <div className="rounded-xl bg-white p-2.5">
+              <p className="text-[#65756B]">Date Range</p>
+              <p className="font-bold text-[#192C22]">
+                {importResult.earliest_date} → {importResult.latest_date}
+              </p>
+            </div>
+          </div>
+          <p className="text-[#65756B]">
+            <strong>Markets:</strong> {importResult.markets.join(', ')} ·{' '}
+            <strong>Commodities:</strong> {importResult.commodities.join(', ')}
+          </p>
+        </div>
+      )}
     </div>
   );
 };

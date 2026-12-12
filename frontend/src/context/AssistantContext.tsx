@@ -51,6 +51,8 @@ export interface DashboardSnapshot {
   commodity: Commodity;
   market: Market;
   horizonDays: HorizonDays;
+  datasetId: string;
+  datasetLabel: string;
   simulationArrivalsPct: number;
   simulationDemandPct: number;
   csvPreview: CsvPreviewResult | null;

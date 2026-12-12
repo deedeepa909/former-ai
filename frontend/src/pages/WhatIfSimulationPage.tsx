@@ -9,7 +9,16 @@ import {
 } from 'lucide-react';
 import { EXPECTED_ARRIVALS_Q, BASE_DEMAND_Q } from '../data/demoData';
 import { ML_SUPPORTED_MARKETS, normalizeToBackendMarket } from '../services/marketService';
-import { postScenario, ScenarioResponse } from '../services/scenarioService';
+import {
+  analyzeSupplyDemand,
+  deleteSavedScenario,
+  listSavedScenarios,
+  MarketBalanceResult,
+  postScenario,
+  SavedScenarioItem,
+  saveScenarioRecord,
+  ScenarioResponse,
+} from '../services/scenarioService';
 import { SimulationComparisonChart } from '../components/charts/SimulationComparisonChart';
 import { StatusPill } from '../components/common/StatusPill';
 import { BalanceGaugeIllustration } from '../components/illustrations/AgriculturalGraphics';
@@ -29,6 +38,7 @@ import { getSupplyDemandMetrics } from '../utils/marketCalculations';
 interface WhatIfSimulationPageProps {
   commodity: Commodity;
   market: Market;
+  datasetId?: string;
   arrivalsDeltaPct?: number;
   demandDeltaPct?: number;
   onChangeSimulation?: (arrPct: number, demPct: number) => void;
@@ -37,6 +47,7 @@ interface WhatIfSimulationPageProps {
 export const WhatIfSimulationPage: React.FC<WhatIfSimulationPageProps> = ({
   commodity,
   market,
+  datasetId = 'bundled',
   arrivalsDeltaPct: controlledArr,
   demandDeltaPct: controlledDem,
   onChangeSimulation,
@@ -46,8 +57,89 @@ export const WhatIfSimulationPage: React.FC<WhatIfSimulationPageProps> = ({
 
   const arrivalsDeltaPct = controlledArr ?? localArr;
   const demandDeltaPct = controlledDem ?? localDem;
+  const [freeStorageQ, setFreeStorageQ] = useState<number>(100);
   const [backendScenario, setBackendScenario] = useState<ScenarioResponse | null>(null);
+  const [simBalance, setSimBalance] = useState<MarketBalanceResult | null>(null);
   const [scenarioError, setScenarioError] = useState<string | null>(null);
+  const [scenarioName, setScenarioName] = useState<string>('Monsoon Arrival Shock');
+  const [savedScenarios, setSavedScenarios] = useState<SavedScenarioItem[]>([]);
+  const [saveMessage, setSaveMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    void listSavedScenarios()
+      .then(setSavedScenarios)
+      .catch(() => {});
+  }, []);
+
+  const handleSaveScenario = async () => {
+    try {
+      const saved = await saveScenarioRecord({
+        name: scenarioName.trim() || `${commodity} ${market} (${arrivalsDeltaPct}%/${demandDeltaPct}%)`,
+        dataset_id: datasetId,
+        dataset_version: '1.0',
+        seed: 42,
+        commodity,
+        market,
+        forecast_model: 'SeasonalMA',
+        forecast_date: '2025-01-01',
+        arrival_change_pct: arrivalsDeltaPct,
+        demand_change_pct: demandDeltaPct,
+        storage_settings: { free_storage_q: freeStorageQ },
+        transport_settings: {},
+        original_values: {
+          arrivals: original.expectedArrivals,
+          demand: original.estimatedDemand,
+          mismatch: original.mismatch,
+        },
+        simulated_outputs: {
+          arrivals: simulated.expectedArrivals,
+          demand: simulated.estimatedDemand,
+          mismatch: simulated.mismatch,
+          status: simBalance?.status ?? simulated.status,
+          excess_beyond_capacity_q: simBalance?.excess_beyond_capacity_q ?? 0,
+        },
+      });
+      setSavedScenarios((prev) => [saved, ...prev.filter((s) => s.scenario_id !== saved.scenario_id)]);
+      setSaveMessage(`Saved scenario ${saved.scenario_id}`);
+    } catch {
+      setSaveMessage('Failed to save scenario.');
+    }
+  };
+
+  const handleLoadScenario = (sc: SavedScenarioItem) => {
+    applyPreset(sc.arrival_change_pct, sc.demand_change_pct);
+    const fs = Number((sc.storage_settings as { free_storage_q?: number }).free_storage_q ?? 100);
+    setFreeStorageQ(Number.isFinite(fs) ? fs : 100);
+    setSaveMessage(`Loaded "${sc.name}" (${sc.scenario_id})`);
+  };
+
+  const handleExportScenarioJson = () => {
+    const blob = new Blob(
+      [
+        JSON.stringify(
+          {
+            dataset_id: datasetId,
+            seed: 42,
+            commodity,
+            market,
+            arrival_change_pct: arrivalsDeltaPct,
+            demand_change_pct: demandDeltaPct,
+            free_storage_q: freeStorageQ,
+            simulated_outputs: simBalance ?? simulated,
+          },
+          null,
+          2
+        ),
+      ],
+      { type: 'application/json' }
+    );
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `agripulse_scenario_${commodity.toLowerCase()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   useEffect(() => {
     const controller = new AbortController();
@@ -59,7 +151,7 @@ export const WhatIfSimulationPage: React.FC<WhatIfSimulationPageProps> = ({
           {
             arrivals: EXPECTED_ARRIVALS_Q[commodity][m],
             demand: BASE_DEMAND_Q,
-            free_storage: 100,
+            free_storage: freeStorageQ,
             transport: 50,
             arrival_change_pct: !targetBackend || targetBackend === m ? arrivalsDeltaPct : 0,
             demand_change_pct: !targetBackend || targetBackend === m ? demandDeltaPct : 0,
@@ -87,13 +179,37 @@ export const WhatIfSimulationPage: React.FC<WhatIfSimulationPageProps> = ({
           setScenarioError(res.message);
         }
       });
+
+      const baseArr = EXPECTED_ARRIVALS_Q[commodity][market];
+      const simArr = baseArr * (1 + arrivalsDeltaPct / 100);
+      const simDem = BASE_DEMAND_Q * (1 + demandDeltaPct / 100);
+      void analyzeSupplyDemand(
+        {
+          use_advanced_stock: false,
+          markets: [
+            {
+              market,
+              arrivals_q: Math.max(0, simArr),
+              demand_q: Math.max(0, simDem),
+              free_storage_q: Math.max(0, freeStorageQ),
+            },
+          ],
+        },
+        controller.signal
+      )
+        .then((res) => {
+          if (!controller.signal.aborted && res.results[0]) {
+            setSimBalance(res.results[0]);
+          }
+        })
+        .catch(() => {});
     }, 250);
 
     return () => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [commodity, market, arrivalsDeltaPct, demandDeltaPct]);
+  }, [commodity, market, arrivalsDeltaPct, demandDeltaPct, freeStorageQ]);
 
   const setArrivalsDeltaPct = (val: number) => {
     setLocalArr(val);
@@ -261,7 +377,7 @@ export const WhatIfSimulationPage: React.FC<WhatIfSimulationPageProps> = ({
           </AnimatedButton>
         </div>
 
-        <div className="mt-5 grid grid-cols-1 gap-5 md:grid-cols-2">
+        <div className="mt-5 grid grid-cols-1 gap-5 md:grid-cols-3">
           {/* Arrivals Slider */}
           <div className="rounded-2xl border border-[#192C22]/8 bg-[#F7F9F5]/75 p-4">
             <div className="flex items-center justify-between">
@@ -327,6 +443,36 @@ export const WhatIfSimulationPage: React.FC<WhatIfSimulationPageProps> = ({
                 0% (Baseline: {formatIndianNumber(original.estimatedDemand)} q)
               </span>
               <span>+100%</span>
+            </div>
+          </div>
+
+          {/* Storage Capacity Slider */}
+          <div className="rounded-2xl border border-[#192C22]/8 bg-[#F7F9F5]/75 p-4">
+            <div className="flex items-center justify-between">
+              <label
+                htmlFor="slider-storage"
+                className="text-xs font-bold text-[#192C22]"
+              >
+                Free Storage Capacity
+              </label>
+              <span className="rounded-full bg-[#658000] px-3 py-0.5 text-xs font-bold text-white tabular-nums">
+                {freeStorageQ} q
+              </span>
+            </div>
+            <input
+              id="slider-storage"
+              type="range"
+              min={0}
+              max={500}
+              step={10}
+              value={freeStorageQ}
+              onChange={(e) => setFreeStorageQ(Number(e.target.value))}
+              className="agripulse-slider mt-3 w-full"
+            />
+            <div className="mt-1.5 flex justify-between text-[11px] text-[#65756B] tabular-nums">
+              <span>0 q</span>
+              <span>Default: 100 q</span>
+              <span>500 q</span>
             </div>
           </div>
         </div>
@@ -468,8 +614,21 @@ export const WhatIfSimulationPage: React.FC<WhatIfSimulationPageProps> = ({
           />
         </AnimatedCard>
       </section>
-      {/* Backend /scenario Verification Strip */}
-      <div className="card-surface border-[#C6E6D0] bg-white p-4 text-xs">
+      {/* Backend /scenario & Storage-Aware Verification Strip */}
+      <div className="card-surface space-y-1.5 border-[#C6E6D0] bg-white p-4 text-xs">
+        {simBalance && (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="rounded-full bg-[#174D35] px-2.5 py-0.5 font-semibold text-[#FFE2AD]">
+              Storage-Aware Status: {simBalance.status}
+            </span>
+            <span className="text-[#192C22]">
+              Storable Surplus: <strong>{simBalance.storable_surplus_q} q</strong> ·
+              Uncovered Excess: <strong className="text-[#DC5B52]">{simBalance.excess_beyond_capacity_q} q</strong> ·
+              Shortage: <strong className="text-[#B87520]">{simBalance.shortage_q} q</strong> ·
+              Storage Utilization: <strong>{simBalance.storage_utilization_pct}%</strong>
+            </span>
+          </div>
+        )}
         {backendScenario ? (
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -482,7 +641,7 @@ export const WhatIfSimulationPage: React.FC<WhatIfSimulationPageProps> = ({
                   const baseRow = backendScenario.baseline.find((r) => r.market === target);
                   const simRow = backendScenario.scenario.find((r) => r.market === target);
                   if (!baseRow || !simRow) return backendScenario.assumptions;
-                  return `${target} (${simRow.date}): Baseline ${baseRow.status} (excess ${baseRow.excess_q} q / shortage ${baseRow.shortage_q} q) → Simulated ${simRow.status} (excess ${simRow.excess_q} q / shortage ${simRow.shortage_q} q) · Free storage: 100 q.`;
+                  return `${target} (${simRow.date}): Baseline ${baseRow.status} (excess ${baseRow.excess_q} q / shortage ${baseRow.shortage_q} q) → Simulated ${simRow.status} (excess ${simRow.excess_q} q / shortage ${simRow.shortage_q} q) · Free storage: ${freeStorageQ} q.`;
                 })()}
               </span>
             </div>
@@ -493,6 +652,85 @@ export const WhatIfSimulationPage: React.FC<WhatIfSimulationPageProps> = ({
               ? `Backend /scenario offline (${scenarioError}). Showing local stock-balance simulation.`
               : 'Syncing scenario with POST /scenario...'}
           </span>
+        )}
+      </div>
+
+      {/* Reproducible Scenario Save / Load / Export / Compare */}
+      <div className="card-surface space-y-3 p-4 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-bold text-[#192C22]">
+            Reproducible Saved Scenarios (SQLite)
+          </h3>
+          {saveMessage && <span className="font-semibold text-[#174D35]">{saveMessage}</span>}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="text"
+            value={scenarioName}
+            onChange={(e) => setScenarioName(e.target.value)}
+            placeholder="Scenario name..."
+            className="h-9 rounded-full border border-[#192C22]/15 bg-[#F7F9F5] px-3.5 text-xs font-medium"
+          />
+          <AnimatedButton
+            type="button"
+            onClick={handleSaveScenario}
+            className="rounded-full bg-[#174D35] px-4 py-2 font-semibold text-white hover:bg-[#103D29]"
+          >
+            Save Scenario
+          </AnimatedButton>
+          <button
+            type="button"
+            onClick={handleExportScenarioJson}
+            className="rounded-full border border-[#192C22]/15 bg-white px-4 py-2 font-semibold text-[#192C22] hover:bg-[#F5F8F5]"
+          >
+            Export Scenario JSON
+          </button>
+        </div>
+        {savedScenarios.length > 0 && (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[600px] border-collapse text-left">
+              <thead className="bg-[#F7F9F5] text-[#65756B]">
+                <tr>
+                  <th className="px-3 py-2">ID</th>
+                  <th className="px-3 py-2">Name</th>
+                  <th className="px-3 py-2">Pair</th>
+                  <th className="px-3 py-2">Shocks</th>
+                  <th className="px-3 py-2">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#192C22]/6">
+                {savedScenarios.slice(0, 5).map((sc) => (
+                  <tr key={sc.scenario_id}>
+                    <td className="px-3 py-2 font-mono text-[11px]">{sc.scenario_id}</td>
+                    <td className="px-3 py-2 font-semibold">{sc.name}</td>
+                    <td className="px-3 py-2">{sc.commodity} · {sc.market}</td>
+                    <td className="px-3 py-2 tabular-nums">
+                      Arr {sc.arrival_change_pct >= 0 ? '+' : ''}{sc.arrival_change_pct}% / Dem {sc.demand_change_pct >= 0 ? '+' : ''}{sc.demand_change_pct}%
+                    </td>
+                    <td className="px-3 py-2 space-x-2">
+                      <button
+                        type="button"
+                        onClick={() => handleLoadScenario(sc)}
+                        className="font-semibold text-[#174D35] hover:underline"
+                      >
+                        Load
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await deleteSavedScenario(sc.scenario_id);
+                          setSavedScenarios((prev) => prev.filter((x) => x.scenario_id !== sc.scenario_id));
+                        }}
+                        className="font-semibold text-[#DC5B52] hover:underline"
+                      >
+                        Delete
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </div>
     </div>

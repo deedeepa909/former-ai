@@ -65,7 +65,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
         )}
       </div>
       <p className="mt-1.5 text-center text-[10px] text-[#65756B]">
-        Enter to send · Shift+Enter for new line · Demo Data &amp; RAG Grounded
+        Enter to send · Shift+Enter for new line · Market Data &amp; RAG Grounded
       </p>
     </div>
   );

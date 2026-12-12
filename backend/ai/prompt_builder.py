@@ -30,18 +30,19 @@ def build_grounded_prompt(
     rag_citations: list[dict[str, str]],
 ) -> tuple[str, str, dict[str, Any]]:
     commodity = str(dashboard_context.get("commodity", "Tomato"))
-    market = str(dashboard_context.get("market", "Davanagere"))
+    market = str(dashboard_context.get("market", "Davangere"))
     horizon = int(dashboard_context.get("horizonDays", 7))
     model = str(dashboard_context.get("model", "ARIMA"))
+    dataset_id = str(dashboard_context.get("datasetId", "bundled"))
     sim = dashboard_context.get("simulation", {}) or {}
     arr_pct = float(sim.get("arrivalsDeltaPct", 0))
     dem_pct = float(sim.get("demandDeltaPct", 0))
 
     tool_results = {
-        "current_price": getCurrentMarketPrice(commodity, market),
-        "forecast": getPriceForecast(commodity, market, horizon, model=model),
+        "current_price": getCurrentMarketPrice(commodity, market, dataset_id=dataset_id),
+        "forecast": getPriceForecast(commodity, market, horizon, model=model, dataset_id=dataset_id),
         "supply_demand": getSupplyDemand(commodity, market),
-        "market_comparison_10q_rs4": compareMarkets(commodity, market, 10.0, 4.0),
+        "market_comparison_10q_rs4": compareMarkets(commodity, market, 10.0, 4.0, dataset_id=dataset_id),
         "what_if_simulation": runWhatIfSimulation(commodity, market, arr_pct, dem_pct),
         "dataset_summary": getDatasetSummary(dashboard_context),
         "chart_explanation": explainCurrentChart(dashboard_context),
