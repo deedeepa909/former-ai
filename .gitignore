@@ -1,5 +1,32 @@
+# Dependencies
 node_modules/
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Environment & Secrets
+.env
+.env.local
+.env.*.local
+!.env.example
+frontend/.env
+frontend/backend/.env
+backend/.env
+
+# Build & Cache
+dist/
 dist-ssr/
-*.local
+*.tsbuildinfo
+.pytest_cache/
+.vite/
+*.log
+
+# OS & Editor
 .DS_Store
 Thumbs.db
+
+# Local RAG vector store (regenerated at runtime)
+frontend/backend/vector_db/
