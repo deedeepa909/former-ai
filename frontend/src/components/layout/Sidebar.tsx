@@ -60,7 +60,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             className="fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-[#192C22]/8 bg-white/95 shadow-xl backdrop-blur-md lg:z-30 lg:shadow-none"
           >
             <div className="flex items-center justify-between gap-2 border-b border-[#192C22]/6 px-4 py-4">
-              <AgriPulseLogo />
+              <a href="#home" aria-label="Back to AgriPulse home"><AgriPulseLogo /></a>
               <button
                 type="button"
                 onClick={onClose}

@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { LandingPage } from '@/pages/LandingPage';
+import { useEffect, useMemo, useState } from 'react';
 import { FloatingAssistant } from '@/components/assistant/FloatingAssistant';
 import { AgriPulseDock } from '@/components/layout/AgriPulseDock';
 import { Header } from '@/components/layout/Header';
@@ -21,8 +22,16 @@ import {
 } from '@/types/market';
 import { getContextualAlerts } from '@/utils/marketCalculations';
 
+const pages: NavPageId[] = ['overview', 'data-management', 'price-forecasting', 'supply-demand', 'market-recommendation', 'what-if'];
+
+function currentRoute() {
+  return pages.find(page => window.location.hash === '#' + page);
+}
+
 export function App() {
-  const [activePage, setActivePage] = useState<NavPageId>('overview');
+  const [route, setRoute] = useState(currentRoute);
+  const activePage = route ?? 'overview';
+  const setActivePage = (page: NavPageId) => { window.location.hash = page; };
   const [commodity, setCommodity] = useState<Commodity>(DEFAULT_COMMODITY);
   const [market, setMarket] = useState<Market>(DEFAULT_MARKET);
   const [horizonDays, setHorizonDays] = useState<HorizonDays>(7);
@@ -37,6 +46,16 @@ export function App() {
     'Karnataka 2023–2024 Historical Dataset'
   );
 
+  useEffect(() => {
+    const update = () => {
+      setRoute(currentRoute());
+      setSidebarOpen(false);
+      window.scrollTo(0, 0);
+    };
+    window.addEventListener('hashchange', update);
+    return () => window.removeEventListener('hashchange', update);
+  }, []);
+
   const alerts = useMemo(
     () => getContextualAlerts(commodity, market),
     [commodity, market]
@@ -47,6 +66,8 @@ export function App() {
     setMarket(m);
     setActivePage('overview');
   };
+
+  if (!route) return <LandingPage />;
 
   return (
     <AssistantProvider

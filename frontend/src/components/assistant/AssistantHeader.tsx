@@ -7,7 +7,7 @@ import {
   RotateCcw,
   X,
 } from 'lucide-react';
-import { AnimatedLogo } from '@/components/brand/AnimatedLogo';
+import { AgriBot } from './AgriBot';
 import {
   AssistantLanguage,
   GeminiConnectionStatus,
@@ -44,7 +44,7 @@ export const AssistantHeader: React.FC<AssistantHeaderProps> = ({
     geminiStatus === 'connected'
       ? 'Gemini + RAG Active'
       : geminiStatus === 'not_configured'
-        ? 'Gemini Key Missing'
+        ? 'Local tools'
         : geminiStatus === 'checking'
           ? 'Checking AI...'
           : 'Backend Offline';
@@ -62,7 +62,7 @@ export const AssistantHeader: React.FC<AssistantHeaderProps> = ({
       className="flex cursor-grab items-center justify-between gap-2 border-b border-[#192C22]/8 bg-white/75 px-3.5 py-3 backdrop-blur-md active:cursor-grabbing"
     >
       <div className="flex min-w-0 items-center gap-2.5">
-        <AnimatedLogo size={34} state={isThinking ? 'thinking' : 'idle'} />
+        <AgriBot compact size={38} state={isThinking ? 'thinking' : 'idle'} />
         <div className="min-w-0">
           <div className="truncate text-xs font-bold text-[#192C22]">
             AgriPulse Assistant
