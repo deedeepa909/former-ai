@@ -203,7 +203,7 @@ def ingest_csv_text(
 
     accepted: list[dict[str, Any]] = []
     rejected_reasons: list[dict[str, Any]] = []
-    seen_keys: set[tuple[str, str, str, float, float | None]] = set()
+    seen_keys: set[tuple[str, str, str, float | None, float | None]] = set()
     duplicate_rows = 0
     missing_values = 0
     unit_conversions = 0
@@ -231,20 +231,22 @@ def ingest_csv_text(
             continue
 
         raw_price_str = cell("modal_price").replace(",", "")
-        try:
-            raw_price = float(raw_price_str)
-        except ValueError:
-            rejected_reasons.append({"row": row_num, "reason": f"Invalid modal price '{cell('modal_price')}'"})
-            continue
+        norm_price = None
+        if cell("modal_price"):
+            try:
+                raw_price = float(raw_price_str)
+            except ValueError:
+                rejected_reasons.append({"row": row_num, "reason": f"Invalid modal price '{cell('modal_price')}'"})
+                continue
 
-        if not math.isfinite(raw_price) or raw_price <= 0:
-            rejected_reasons.append({"row": row_num, "reason": f"Price must be > 0 (got {raw_price})"})
-            continue
+            if not math.isfinite(raw_price) or raw_price <= 0:
+                rejected_reasons.append({"row": row_num, "reason": f"Price must be > 0 (got {raw_price})"})
+                continue
 
-        row_price_unit = cell("price_unit") or price_unit
-        norm_price, p_conv = _convert_price(raw_price, row_price_unit)
-        if p_conv:
-            unit_conversions += 1
+            row_price_unit = cell("price_unit") or price_unit
+            norm_price, p_conv = _convert_price(raw_price, row_price_unit)
+            if p_conv:
+                unit_conversions += 1
 
         raw_arr_str = cell("arrivals").replace(",", "")
         arrivals_q: float | None = None
@@ -273,6 +275,7 @@ def ingest_csv_text(
         accepted.append(
             {
                 "date": dt,
+                "_line": row_num,
                 "commodity": comm,
                 "market": mkt,
                 "modal_price_inr_per_q": norm_price,
@@ -283,6 +286,26 @@ def ingest_csv_text(
             }
         )
 
+    # Impute only blank prices from an earlier observed price in the same series.
+    # Arrival blanks remain unknown, including when no arrivals column exists.
+    prior = {}
+    imputed_prices = 0
+    validated = []
+    for rec in sorted(accepted, key=lambda r: r["date"]):
+        key = (rec["commodity"], rec["market"], rec["variety"], rec["grade"])
+        day = date.fromisoformat(rec["date"])
+        if rec["modal_price_inr_per_q"] is None:
+            previous = prior.get(key)
+            if not previous or not 1 <= (day - previous[0]).days <= 3:
+                rejected_reasons.append({"row": rec["_line"], "reason": "No prior observed price within 3 days"})
+                continue
+            rec["modal_price_inr_per_q"] = previous[1]
+            imputed_prices += 1
+        else:
+            prior[key] = (day, rec["modal_price_inr_per_q"])
+        rec.pop("_line")
+        validated.append(rec)
+    accepted = validated
     if not accepted:
         raise ValueError("No valid rows remained after cleaning and validation.")
 
@@ -376,6 +399,7 @@ def ingest_csv_text(
         "total_rows": total_rows,
         "accepted_rows": len(accepted),
         "rejected_rows": rejected_rows,
+        "imputed_prices": imputed_prices,
         "missing_values": missing_values,
         "duplicate_rows": duplicate_rows,
         "unit_conversions": unit_conversions,

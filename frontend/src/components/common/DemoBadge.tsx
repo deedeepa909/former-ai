@@ -33,6 +33,8 @@ export const DemoBadge: React.FC<DemoBadgeProps> = ({
   importedDatasetLabel = null,
 }) => {
   const live = useLiveMarketStatusSnapshot();
+  const forecastSource = datasetId === 'synthetic' ? 'Synthetic Data'
+    : ['bundled', 'historical'].includes(datasetId) ? 'Historical Model' : 'Imported Data';
   const dataset = getDatasetLabel(datasetId, importedDatasetLabel);
 
   const govBadge = (() => {
@@ -92,7 +94,7 @@ export const DemoBadge: React.FC<DemoBadgeProps> = ({
   return (
     <div
       role="status"
-      aria-label={`${govBadge.label} | ${dataset.label} | ML Forecast Historical Model`}
+      aria-label={`${govBadge.label} | ${dataset.label} | ML Forecast ${forecastSource}`}
       className={`inline-flex flex-wrap items-center gap-1.5 ${className}`}
     >
       {/* 1. Government API Status */}
@@ -131,7 +133,7 @@ export const DemoBadge: React.FC<DemoBadgeProps> = ({
           className="hidden items-center gap-1 rounded-full border border-[#192C22]/10 bg-[#F5F8F5] px-2.5 py-0.5 text-[11px] font-medium text-[#65756B] xl:inline-flex"
         >
           <BrainCircuit className="h-3 w-3 shrink-0 text-[#247A4B]" />
-          <span>ML Forecast · Historical Model</span>
+          <span>ML Forecast · {forecastSource}</span>
         </span>
       )}
     </div>

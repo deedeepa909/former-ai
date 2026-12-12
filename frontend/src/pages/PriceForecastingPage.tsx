@@ -17,7 +17,6 @@ import {
   AnimatedCounter,
   CropTransition,
 } from '../components/motion/MotionPrimitives';
-import { forecastImportedDataset } from '../services/datasetService';
 import { normalizeToBackendMarket } from '../services/marketService';
 import {
   fetchHistorical,
@@ -78,6 +77,8 @@ export const PriceForecastingPage: React.FC<PriceForecastingPageProps> = ({
 
   useEffect(() => {
     const controller = new AbortController();
+    setHoldoutRows([]);
+    if (datasetId !== 'bundled' && datasetId !== 'synthetic') return;
     void fetchMetrics(controller.signal).then((m) => {
       if (m) setMlMetrics(m);
     });
@@ -88,7 +89,7 @@ export const PriceForecastingPage: React.FC<PriceForecastingPageProps> = ({
       datasetId === 'bundled' ? 'bundled' : 'synthetic',
       controller.signal
     ).then((rows) => {
-      setHoldoutRows(rows);
+      if (!controller.signal.aborted) setHoldoutRows(rows);
     });
     return () => controller.abort();
   }, [reloadTick, datasetId]);
@@ -96,38 +97,8 @@ export const PriceForecastingPage: React.FC<PriceForecastingPageProps> = ({
   useEffect(() => {
     const controller = new AbortController();
 
-    if (datasetId !== 'bundled' && datasetId !== 'synthetic') {
-      const impModel: 'Naive' | 'MA7' | 'SeasonalMA' =
-        selectedModel === 'Naive' ? 'Naive' : selectedModel === 'SeasonalMA' ? 'SeasonalMA' : 'MA7';
-      setLoading(true);
-      setErrorState(null);
-      void Promise.all([
-        forecastImportedDataset(datasetId, commodity, market, horizonDays, impModel),
-        forecastImportedDataset(datasetId, commodity, market, horizonDays, 'Naive'),
-        fetchHistorical(commodity, market, 30, controller.signal, datasetId),
-        fetchVolatility(commodity, market, 7, datasetId, controller.signal),
-      ])
-        .then(([fc, naiveFc, hist, vol]) => {
-          if (controller.signal.aborted) return;
-          setLoading(false);
-          setMlForecast(fc);
-          setNaiveForecast(naiveFc);
-          setHistoricalData(hist);
-          setVolatility(vol);
-        })
-        .catch((err) => {
-          if (controller.signal.aborted) return;
-          setLoading(false);
-          setMlForecast(null);
-          setErrorState({
-            kind: 'http',
-            message: err instanceof Error ? err.message : 'Insufficient imported history for this selection.',
-          });
-        });
-      return () => controller.abort();
-    }
-
-    const backendMarket = normalizeToBackendMarket(market);
+    const backendMarket = datasetId === 'bundled' || datasetId === 'synthetic'
+      ? normalizeToBackendMarket(market) : market;
     if (!backendMarket) {
       setMlForecast(null);
       setNaiveForecast(null);
@@ -284,7 +255,7 @@ export const PriceForecastingPage: React.FC<PriceForecastingPageProps> = ({
             <p className="mt-0.5 text-xs text-[#65756B]">
               {mlForecast
                 ? `Cutoff ${mlForecast.as_of} (${formatINR(latestHistoricalPrice)}/q) → ${horizonDays}-day ${mlForecast.model} vs Naive baseline`
-                : 'Connected to /predict, /metrics, /historical, /volatility, and /model-comparison'}
+                : 'Price history and modeled forecasts for the selected dataset'}
             </p>
           </div>
         </div>
@@ -369,7 +340,7 @@ export const PriceForecastingPage: React.FC<PriceForecastingPageProps> = ({
               <p className="text-sm font-bold text-[#DC5B52]">
                 {errorState.kind === 'unsupported_market'
                   ? 'Forecast unavailable for this market.'
-                  : 'ML Forecast Service Unavailable'}
+                  : 'Forecast unavailable for this selection'}
               </p>
               <p className="mt-0.5 text-xs text-[#192C22]/85">
                 {errorState.kind === 'unsupported_market'
@@ -534,8 +505,15 @@ export const PriceForecastingPage: React.FC<PriceForecastingPageProps> = ({
             </div>
           </section>
 
+          {mlForecast.evaluation && (
+            <section className="card-surface p-5">
+              <h3 className="font-bold">Imported data · {mlForecast.evaluation.N} held-out dates</h3>
+              <p>{mlForecast.model} MAE ₹{mlForecast.evaluation.MAE} / q · Naive MAE ₹{mlForecast.evaluation.naive_MAE} / q
+                · RMSE ₹{mlForecast.evaluation.RMSE} / q · MAPE {mlForecast.evaluation.MAPE ?? '—'}%</p>
+            </section>
+          )}
           {/* Final 14-Calendar-Day Holdout Evaluation Table */}
-          {holdoutRows.length > 0 && (
+          {(datasetId === 'bundled' || datasetId === 'synthetic') && holdoutRows.length > 0 && (
             <div className="card-surface overflow-hidden">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#192C22]/8 px-5 py-3.5">
                 <h3 className="text-sm font-bold text-[#192C22]">
@@ -691,7 +669,7 @@ export const PriceForecastingPage: React.FC<PriceForecastingPageProps> = ({
                   <HelpCircle className="h-3.5 w-3.5" /> ARIMA &amp; Random Forest
                 </span>
                 <p className="mt-0.5 text-[11px] text-[#65756B]">
-                  ARIMA(1,1,0) models price trend &amp; intervals; Random Forest combines lag prices, rolling means, weekday, and (for Onion) arrivals.
+                  For imported CSVs, ARIMA(1,1,0) models price changes. Random Forest uses the previous seven prices to predict the next one.
                 </p>
               </div>
               <div className="rounded-xl bg-white/80 p-2.5">
