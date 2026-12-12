@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import {
   DatasetImportResponse,
+  generateSyntheticDataset,
   getExportDatasetCsvUrl,
   importDatasetCsv,
 } from '../services/datasetService';
@@ -51,6 +52,24 @@ export const DataManagementPage: React.FC<DataManagementPageProps> = ({
   const [arrivalUnit, setArrivalUnit] = useState<'quintal' | 'tonnes' | 'kg'>('quintal');
   const [isImporting, setIsImporting] = useState(false);
   const [importResult, setImportResult] = useState<DatasetImportResponse | null>(null);
+  const [synSeed, setSynSeed] = useState<string>('42');
+  const [synGenerating, setSynGenerating] = useState(false);
+  const [synMeta, setSynMeta] = useState<Record<string, unknown> | null>(null);
+
+  const handleGenerateSynthetic = async () => {
+    const seedNum = Number(synSeed) || 42;
+    setSynGenerating(true);
+    setError(null);
+    try {
+      const res = await generateSyntheticDataset(seedNum);
+      setSynMeta(res.metadata);
+      onActivateDataset?.('synthetic', `Reproducible Synthetic Dataset (Seed ${seedNum})`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Synthetic dataset generation failed.');
+    } finally {
+      setSynGenerating(false);
+    }
+  };
 
   const handleFile = async (file: File) => {
     setIsParsing(true);
@@ -196,6 +215,42 @@ export const DataManagementPage: React.FC<DataManagementPageProps> = ({
           )}
         </div>
       </AnimatedCard>
+
+      {/* Reproducible Synthetic Dataset Generator (Seeded) */}
+      <div className="card-surface flex flex-wrap items-center justify-between gap-3 border-[#C6E6D0] bg-[#EEF7F1]/55 p-4 text-xs">
+        <div>
+          <h3 className="text-sm font-bold text-[#192C22]">
+            Reproducible Synthetic Dataset Generator (2024–2025)
+          </h3>
+          <p className="mt-0.5 text-[#65756B]">
+            Generates 2 years of seeded daily Tomato &amp; Onion data (Davangere, Chikkamagalore, Mysore Bandipalya) with ~3% missing values &amp; ≤3-day forward-fill.
+          </p>
+          {synMeta && (
+            <p className="mt-1 font-semibold text-[#174D35]">
+              Generated {String(synMeta.total_rows)} rows (Seed {String(synMeta.seed)}, Imputed {String(synMeta.imputed_values ?? 0)}, Excluded {String(synMeta.excluded_rows ?? 0)}).
+            </p>
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          <label className="inline-flex items-center gap-1.5 font-semibold text-[#192C22]">
+            Seed:
+            <input
+              type="number"
+              value={synSeed}
+              onChange={(e) => setSynSeed(e.target.value)}
+              className="h-9 w-20 rounded-full border border-[#192C22]/15 bg-white px-3 text-xs font-bold tabular-nums"
+            />
+          </label>
+          <AnimatedButton
+            type="button"
+            onClick={handleGenerateSynthetic}
+            disabled={synGenerating}
+            className="rounded-full bg-[#174D35] px-4 py-2 text-xs font-semibold text-white hover:bg-[#103D29] disabled:opacity-60"
+          >
+            {synGenerating ? 'Generating...' : 'Generate & Use Synthetic'}
+          </AnimatedButton>
+        </div>
+      </div>
 
       {/* Unit Standardization & Sample Datasets Strip */}
       <div className="card-surface flex flex-wrap items-center justify-between gap-3 p-4 text-xs">

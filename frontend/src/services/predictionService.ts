@@ -2,9 +2,15 @@ import { Commodity, HorizonDays, Market } from '@/types/market';
 import { apiClient, extractApiError } from './apiClient';
 import { BackendMlMarket, normalizeToBackendMarket } from './marketService';
 
-export type MlModelName = 'ARIMA' | 'RandomForest' | 'MA7' | 'Naive';
+export type MlModelName =
+  | 'SeasonalMA'
+  | 'ARIMA'
+  | 'RandomForest'
+  | 'MA7'
+  | 'Naive';
 
 export const ML_MODELS: readonly MlModelName[] = [
+  'SeasonalMA',
   'ARIMA',
   'RandomForest',
   'MA7',
@@ -12,6 +18,7 @@ export const ML_MODELS: readonly MlModelName[] = [
 ];
 
 export interface MlPredictResponse {
+  dataset_id?: string;
   commodity: Commodity;
   market: BackendMlMarket;
   model: MlModelName;
@@ -20,8 +27,10 @@ export interface MlPredictResponse {
   predicted_prices: number[];
   unit: string;
   interval95: [number, number][] | null;
+  uncertainty_status?: string;
   historical: boolean;
   uses_arrivals: boolean;
+  disclaimer?: string;
 }
 
 export interface MlMetricRecord {
@@ -62,9 +71,14 @@ export async function fetchPrediction(
   market: Market | string,
   days: HorizonDays,
   model: MlModelName,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  datasetId = 'bundled',
+  arrivalChangePct = 0
 ): Promise<PredictOutcome> {
-  const backendMarket = normalizeToBackendMarket(market);
+  const backendMarket =
+    datasetId === 'bundled' || datasetId === 'synthetic'
+      ? normalizeToBackendMarket(market)
+      : normalizeToBackendMarket(market) ?? market;
   if (!backendMarket) {
     return {
       ok: false,
@@ -74,8 +88,15 @@ export async function fetchPrediction(
   }
 
   try {
-    const { data } = await apiClient.get<MlPredictResponse>('/predict', {
-      params: { commodity, market: backendMarket, days, model },
+    const { data } = await apiClient.get<MlPredictResponse>('/api/forecast', {
+      params: {
+        commodity,
+        market: backendMarket,
+        days,
+        model,
+        dataset_id: datasetId,
+        arrival_change_pct: arrivalChangePct,
+      },
       signal,
     });
     return { ok: true, data };
@@ -89,6 +110,42 @@ export async function fetchPrediction(
       reason: info.kind === 'http' ? 'http' : 'offline',
       message: info.message,
     };
+  }
+}
+
+export interface HoldoutEvaluationRow {
+  dataset_id: string;
+  evaluation_method: string;
+  commodity: string;
+  market: string;
+  model: MlModelName;
+  training_range: string;
+  testing_range: string;
+  forecast_origin: string;
+  horizon_days: number;
+  N: number;
+  MAE: number;
+  RMSE: number;
+  MAPE: number | null;
+  zeros_excluded_from_mape: number;
+  naive_MAE: number;
+  naive_MAPE: number | null;
+  improvement_pct: number;
+  is_best: boolean;
+}
+
+export async function fetchHoldoutEvaluation(
+  datasetId = 'synthetic',
+  signal?: AbortSignal
+): Promise<HoldoutEvaluationRow[]> {
+  try {
+    const { data } = await apiClient.get<{ rows: HoldoutEvaluationRow[] }>(
+      '/api/evaluation/holdout',
+      { params: { dataset_id: datasetId }, signal }
+    );
+    return data.rows;
+  } catch {
+    return [];
   }
 }
 

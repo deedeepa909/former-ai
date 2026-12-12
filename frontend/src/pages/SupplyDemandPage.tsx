@@ -376,9 +376,13 @@ export const SupplyDemandPage: React.FC<SupplyDemandPageProps> = ({
         />
         <MetricCard
           index={6}
-          label="Remaining Free Storage"
-          value={`${formatIndianNumber(activeBackend?.remaining_free_capacity_q ?? activeInput.freeStorage)} q`}
-          annotation={`Of ${formatIndianNumber(activeInput.freeStorage)} q capacity`}
+          label="Supply Ratio & Utilization"
+          value={
+            activeBackend?.supply_ratio !== null && activeBackend?.supply_ratio !== undefined
+              ? `${activeBackend.supply_ratio.toFixed(2)}×`
+              : 'N/A'
+          }
+          annotation={`Projected storage util: ${activeBackend?.projected_storage_utilization_pct ?? 0}% (Curr: ${activeBackend?.current_storage_utilization_pct ?? 0}%)`}
           icon={Archive}
           tone="forest"
         />
@@ -422,10 +426,18 @@ export const SupplyDemandPage: React.FC<SupplyDemandPageProps> = ({
 
           <div>
             <h3 className="text-sm font-bold text-[#192C22]">
-              Market-Specific Alerts
+              Rule-Based Market &amp; Storage Alerts
             </h3>
             <ul className="mt-2 space-y-2">
-              {alerts.map((alert) => (
+              {(activeBackend?.alerts && activeBackend.alerts.length > 0
+                ? activeBackend.alerts.map((a, i) => ({
+                    id: `${a.type}-${i}`,
+                    severity: a.severity,
+                    title: a.type,
+                    detail: a.rule,
+                  }))
+                : alerts
+              ).map((alert) => (
                 <li
                   key={alert.id}
                   className={`rounded-2xl border p-3 text-xs ${

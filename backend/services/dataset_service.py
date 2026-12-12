@@ -9,9 +9,11 @@ import math
 import re
 import sqlite3
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
+
+from data_generator import OUT_CSV as SYNTHETIC_CSV, OUT_META as SYNTHETIC_META, generate_synthetic_dataset
 
 DB_PATH = Path(__file__).resolve().parent.parent / "data" / "imported_datasets.db"
 
@@ -466,3 +468,112 @@ def export_dataset_csv(dataset_id: str) -> str:
             r["is_outlier"],
         ])
     return buf.getvalue()
+
+
+def clean_and_impute_series(
+    rows: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Apply <=3-day causal forward-fill per (commodity, market); flag & exclude >3-day gaps."""
+    grouped: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for r in rows:
+        grouped.setdefault((r["commodity"], r["market"]), []).append(dict(r))
+
+    cleaned: list[dict[str, Any]] = []
+    imputed_count = 0
+    excluded_rows = 0
+    exclusion_reasons: list[str] = []
+
+    for (comm, mkt), group in sorted(grouped.items()):
+        group.sort(key=lambda x: x["date"])
+        last_obs_date: date | None = None
+        last_obs_price: float | None = None
+        last_arr_date: date | None = None
+        last_arr_val: float | None = None
+
+        for rec in group:
+            dt = date.fromisoformat(rec["date"])
+            raw_p = rec.get("modal_price_inr_per_q")
+            raw_a = rec.get("arrivals_q")
+            p_imputed = False
+            a_imputed = False
+
+            if raw_p is not None and raw_p != "":
+                price_val: float | None = float(raw_p)
+                last_obs_date = dt
+                last_obs_price = price_val
+            else:
+                if last_obs_date is not None and last_obs_price is not None and (dt - last_obs_date).days <= 3:
+                    price_val = last_obs_price
+                    p_imputed = True
+                    imputed_count += 1
+                else:
+                    excluded_rows += 1
+                    exclusion_reasons.append(f"{comm}/{mkt} {rec['date']}: price gap > 3 days or no prior observation")
+                    continue
+
+            if raw_a is not None and raw_a != "":
+                arr_val: float | None = float(raw_a)
+                last_arr_date = dt
+                last_arr_val = arr_val
+            else:
+                if last_arr_date is not None and last_arr_val is not None and (dt - last_arr_date).days <= 3:
+                    arr_val = last_arr_val
+                    a_imputed = True
+                    imputed_count += 1
+                else:
+                    arr_val = None
+
+            cleaned.append(
+                {
+                    **rec,
+                    "modal_price_inr_per_q": price_val,
+                    "arrivals_q": arr_val,
+                    "price_imputed": p_imputed,
+                    "arrivals_imputed": a_imputed,
+                }
+            )
+
+    return cleaned, {
+        "original_rows": len(rows),
+        "accepted_rows": len(cleaned),
+        "imputed_values": imputed_count,
+        "excluded_rows": excluded_rows,
+        "exclusion_reasons": exclusion_reasons[:25],
+    }
+
+
+def get_synthetic_records(
+    commodity: str | None = None,
+    market: str | None = None,
+    seed: int | None = None,
+    impute: bool = True,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    if seed is not None or not SYNTHETIC_CSV.exists():
+        generate_synthetic_dataset(seed=seed, write_files=True)
+
+    raw_rows: list[dict[str, Any]] = []
+    with SYNTHETIC_CSV.open(newline="", encoding="utf-8") as f:
+        for r in csv.DictReader(f):
+            if commodity and r["commodity"] != commodity:
+                continue
+            if market and r["market"] != market:
+                continue
+            p_str = (r.get("modal_price") or "").strip()
+            a_str = (r.get("arrival_quantity") or "").strip()
+            raw_rows.append(
+                {
+                    "date": r["date"],
+                    "commodity": r["commodity"],
+                    "market": r["market"],
+                    "modal_price_inr_per_q": float(p_str) if p_str != "" else None,
+                    "arrivals_q": float(a_str) if a_str != "" else None,
+                    "is_outlier": int(r.get("is_outlier") or 0),
+                }
+            )
+
+    meta = json.loads(SYNTHETIC_META.read_text(encoding="utf-8")) if SYNTHETIC_META.exists() else {}
+    if not impute:
+        return raw_rows, meta
+    cleaned, q_report = clean_and_impute_series(raw_rows)
+    return cleaned, {**meta, **q_report}
+

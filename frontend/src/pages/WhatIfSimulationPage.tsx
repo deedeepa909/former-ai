@@ -11,8 +11,12 @@ import { EXPECTED_ARRIVALS_Q, BASE_DEMAND_Q } from '../data/demoData';
 import { ML_SUPPORTED_MARKETS, normalizeToBackendMarket } from '../services/marketService';
 import {
   analyzeSupplyDemand,
+  deleteSavedScenario,
+  listSavedScenarios,
   MarketBalanceResult,
   postScenario,
+  SavedScenarioItem,
+  saveScenarioRecord,
   ScenarioResponse,
 } from '../services/scenarioService';
 import { SimulationComparisonChart } from '../components/charts/SimulationComparisonChart';
@@ -34,6 +38,7 @@ import { getSupplyDemandMetrics } from '../utils/marketCalculations';
 interface WhatIfSimulationPageProps {
   commodity: Commodity;
   market: Market;
+  datasetId?: string;
   arrivalsDeltaPct?: number;
   demandDeltaPct?: number;
   onChangeSimulation?: (arrPct: number, demPct: number) => void;
@@ -42,6 +47,7 @@ interface WhatIfSimulationPageProps {
 export const WhatIfSimulationPage: React.FC<WhatIfSimulationPageProps> = ({
   commodity,
   market,
+  datasetId = 'bundled',
   arrivalsDeltaPct: controlledArr,
   demandDeltaPct: controlledDem,
   onChangeSimulation,
@@ -55,6 +61,85 @@ export const WhatIfSimulationPage: React.FC<WhatIfSimulationPageProps> = ({
   const [backendScenario, setBackendScenario] = useState<ScenarioResponse | null>(null);
   const [simBalance, setSimBalance] = useState<MarketBalanceResult | null>(null);
   const [scenarioError, setScenarioError] = useState<string | null>(null);
+  const [scenarioName, setScenarioName] = useState<string>('Monsoon Arrival Shock');
+  const [savedScenarios, setSavedScenarios] = useState<SavedScenarioItem[]>([]);
+  const [saveMessage, setSaveMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    void listSavedScenarios()
+      .then(setSavedScenarios)
+      .catch(() => {});
+  }, []);
+
+  const handleSaveScenario = async () => {
+    try {
+      const saved = await saveScenarioRecord({
+        name: scenarioName.trim() || `${commodity} ${market} (${arrivalsDeltaPct}%/${demandDeltaPct}%)`,
+        dataset_id: datasetId,
+        dataset_version: '1.0',
+        seed: 42,
+        commodity,
+        market,
+        forecast_model: 'SeasonalMA',
+        forecast_date: '2025-01-01',
+        arrival_change_pct: arrivalsDeltaPct,
+        demand_change_pct: demandDeltaPct,
+        storage_settings: { free_storage_q: freeStorageQ },
+        transport_settings: {},
+        original_values: {
+          arrivals: original.expectedArrivals,
+          demand: original.estimatedDemand,
+          mismatch: original.mismatch,
+        },
+        simulated_outputs: {
+          arrivals: simulated.expectedArrivals,
+          demand: simulated.estimatedDemand,
+          mismatch: simulated.mismatch,
+          status: simBalance?.status ?? simulated.status,
+          excess_beyond_capacity_q: simBalance?.excess_beyond_capacity_q ?? 0,
+        },
+      });
+      setSavedScenarios((prev) => [saved, ...prev.filter((s) => s.scenario_id !== saved.scenario_id)]);
+      setSaveMessage(`Saved scenario ${saved.scenario_id}`);
+    } catch {
+      setSaveMessage('Failed to save scenario.');
+    }
+  };
+
+  const handleLoadScenario = (sc: SavedScenarioItem) => {
+    applyPreset(sc.arrival_change_pct, sc.demand_change_pct);
+    const fs = Number((sc.storage_settings as { free_storage_q?: number }).free_storage_q ?? 100);
+    setFreeStorageQ(Number.isFinite(fs) ? fs : 100);
+    setSaveMessage(`Loaded "${sc.name}" (${sc.scenario_id})`);
+  };
+
+  const handleExportScenarioJson = () => {
+    const blob = new Blob(
+      [
+        JSON.stringify(
+          {
+            dataset_id: datasetId,
+            seed: 42,
+            commodity,
+            market,
+            arrival_change_pct: arrivalsDeltaPct,
+            demand_change_pct: demandDeltaPct,
+            free_storage_q: freeStorageQ,
+            simulated_outputs: simBalance ?? simulated,
+          },
+          null,
+          2
+        ),
+      ],
+      { type: 'application/json' }
+    );
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `agripulse_scenario_${commodity.toLowerCase()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   useEffect(() => {
     const controller = new AbortController();
@@ -567,6 +652,85 @@ export const WhatIfSimulationPage: React.FC<WhatIfSimulationPageProps> = ({
               ? `Backend /scenario offline (${scenarioError}). Showing local stock-balance simulation.`
               : 'Syncing scenario with POST /scenario...'}
           </span>
+        )}
+      </div>
+
+      {/* Reproducible Scenario Save / Load / Export / Compare */}
+      <div className="card-surface space-y-3 p-4 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-bold text-[#192C22]">
+            Reproducible Saved Scenarios (SQLite)
+          </h3>
+          {saveMessage && <span className="font-semibold text-[#174D35]">{saveMessage}</span>}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="text"
+            value={scenarioName}
+            onChange={(e) => setScenarioName(e.target.value)}
+            placeholder="Scenario name..."
+            className="h-9 rounded-full border border-[#192C22]/15 bg-[#F7F9F5] px-3.5 text-xs font-medium"
+          />
+          <AnimatedButton
+            type="button"
+            onClick={handleSaveScenario}
+            className="rounded-full bg-[#174D35] px-4 py-2 font-semibold text-white hover:bg-[#103D29]"
+          >
+            Save Scenario
+          </AnimatedButton>
+          <button
+            type="button"
+            onClick={handleExportScenarioJson}
+            className="rounded-full border border-[#192C22]/15 bg-white px-4 py-2 font-semibold text-[#192C22] hover:bg-[#F5F8F5]"
+          >
+            Export Scenario JSON
+          </button>
+        </div>
+        {savedScenarios.length > 0 && (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[600px] border-collapse text-left">
+              <thead className="bg-[#F7F9F5] text-[#65756B]">
+                <tr>
+                  <th className="px-3 py-2">ID</th>
+                  <th className="px-3 py-2">Name</th>
+                  <th className="px-3 py-2">Pair</th>
+                  <th className="px-3 py-2">Shocks</th>
+                  <th className="px-3 py-2">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#192C22]/6">
+                {savedScenarios.slice(0, 5).map((sc) => (
+                  <tr key={sc.scenario_id}>
+                    <td className="px-3 py-2 font-mono text-[11px]">{sc.scenario_id}</td>
+                    <td className="px-3 py-2 font-semibold">{sc.name}</td>
+                    <td className="px-3 py-2">{sc.commodity} · {sc.market}</td>
+                    <td className="px-3 py-2 tabular-nums">
+                      Arr {sc.arrival_change_pct >= 0 ? '+' : ''}{sc.arrival_change_pct}% / Dem {sc.demand_change_pct >= 0 ? '+' : ''}{sc.demand_change_pct}%
+                    </td>
+                    <td className="px-3 py-2 space-x-2">
+                      <button
+                        type="button"
+                        onClick={() => handleLoadScenario(sc)}
+                        className="font-semibold text-[#174D35] hover:underline"
+                      >
+                        Load
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await deleteSavedScenario(sc.scenario_id);
+                          setSavedScenarios((prev) => prev.filter((x) => x.scenario_id !== sc.scenario_id));
+                        }}
+                        className="font-semibold text-[#DC5B52] hover:underline"
+                      >
+                        Delete
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </div>
     </div>

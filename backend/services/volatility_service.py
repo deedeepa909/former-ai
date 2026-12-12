@@ -7,7 +7,7 @@ import math
 from pathlib import Path
 from typing import Any
 
-from services.dataset_service import get_dataset_records
+from services.dataset_service import get_dataset_records, get_synthetic_records
 
 ML_DIR = Path(__file__).resolve().parent.parent / "ML_MODULE"
 CLEAN_CSV = ML_DIR / "datasets" / "processed" / "clean.csv"
@@ -41,6 +41,12 @@ def compute_volatility(
 ) -> dict[str, Any]:
     if dataset_id == "bundled":
         series = _load_bundled_series(commodity, market)
+    elif dataset_id == "synthetic":
+        raw, _ = get_synthetic_records(commodity=commodity, market=market, impute=True)
+        series = [
+            {"date": r["date"], "modal_price": r["modal_price_inr_per_q"], "arrivals_q": r["arrivals_q"]}
+            for r in raw
+        ]
     else:
         raw = get_dataset_records(dataset_id, commodity=commodity, market=market)
         series = [

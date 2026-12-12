@@ -13,7 +13,7 @@ export type NavPageId =
   | 'market-recommendation'
   | 'what-if';
 
-export type HorizonDays = 3 | 5 | 7;
+export type HorizonDays = 3 | 5 | 7 | 10 | 14;
 export type SupplyStatus = 'Surplus' | 'Shortage' | 'Balanced';
 
 export interface PriceSeriesPoint {

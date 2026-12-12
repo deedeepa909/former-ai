@@ -23,6 +23,7 @@ import {
 import { MarketPriceComparisonChart } from '@/components/charts/MarketPriceComparisonChart';
 import { PriceTrendChart } from '@/components/charts/PriceTrendChart';
 import { SupplyDemandBarChart } from '@/components/charts/SupplyDemandBarChart';
+import { LiveMarketBoard } from '@/components/mandi/LiveMarketBoard';
 import { MetricCard } from '@/components/common/MetricCard';
 import { StatusPill } from '@/components/common/StatusPill';
 import { CinematicHero } from '@/components/hero/CinematicHero';
@@ -91,7 +92,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
     setMlForecast(null);
     setHistoricalData(null);
 
-    void fetchPrediction(commodity, market, horizonDays, 'ARIMA', controller.signal)
+    void fetchPrediction(commodity, market, horizonDays, 'SeasonalMA', controller.signal, datasetId)
       .then((res) => {
         if (!controller.signal.aborted && res.ok) {
           setMlForecast(res.data);
@@ -183,7 +184,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
   const activeModeLabel = matchedMandiRecord
     ? `Government Market Report (${matchedMandiRecord.report_date})`
     : mlForecast
-      ? `Historical ML Forecast (as of ${mlForecast.as_of})`
+      ? `${datasetId === 'synthetic' ? 'Synthetic Dataset' : datasetId === 'bundled' ? 'Historical ML Forecast' : 'Imported Dataset'} (as of ${mlForecast.as_of})`
       : 'Demo / Offline Mode';
 
   const histSpark = priceSeries
@@ -340,6 +341,9 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
           badge={<StatusPill status={supplyMetrics.status} size="sm" />}
         />
       </section>
+
+      {/* Live Mandi Market Price Board (AGMARKNET) */}
+      <LiveMarketBoard />
 
       {/* Primary Charts Row: Trend + Market Comparison */}
       <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">

@@ -454,7 +454,8 @@ export const MarketRecommendationPage: React.FC<
                   <th className="px-4 py-3 font-semibold">Gross Revenue</th>
                   <th className="px-4 py-3 font-semibold">Distance</th>
                   <th className="px-4 py-3 font-semibold">Transport Cost</th>
-                  <th className="px-4 py-3 font-semibold">Net Revenue</th>
+                  <th className="px-4 py-3 font-semibold">Net / q</th>
+                  <th className="px-4 py-3 font-semibold">Total Net Revenue</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#192C22]/6">
@@ -495,6 +496,9 @@ export const MarketRecommendationPage: React.FC<
                     </td>
                     <td className="px-4 py-3 text-[#B87520] tabular-nums">
                       {formatINR(row.transportCost)}
+                    </td>
+                    <td className="px-4 py-3 font-semibold text-[#174D35] tabular-nums">
+                      {formatINR(parsedQty > 0 ? row.netRevenue / parsedQty : 0)} / q
                     </td>
                     <td className="px-4 py-3 text-sm font-bold text-[#174D35] tabular-nums">
                       <AnimatedCounter

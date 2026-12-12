@@ -55,6 +55,8 @@ export function App() {
         commodity,
         market,
         horizonDays,
+        datasetId: activeDatasetId,
+        datasetLabel: activeDatasetLabel,
         simulationArrivalsPct,
         simulationDemandPct,
         csvPreview,
@@ -90,11 +92,21 @@ export function App() {
             activePage={activePage}
             commodity={commodity}
             market={market}
+            datasetId={activeDatasetId}
+            importedDatasetLabel={
+              activeDatasetId !== 'bundled' && activeDatasetId !== 'synthetic'
+                ? activeDatasetLabel
+                : null
+            }
             alerts={alerts}
             sidebarOpen={sidebarOpen}
             onToggleSidebar={() => setSidebarOpen((o) => !o)}
             onChangeCommodity={setCommodity}
             onChangeMarket={setMarket}
+            onChangeDataset={(id, label) => {
+              setActiveDatasetId(id);
+              setActiveDatasetLabel(label);
+            }}
             onSelectSearchMatch={handleSelectSearchMatch}
           />
 
@@ -151,6 +163,7 @@ export function App() {
                 <WhatIfSimulationPage
                   commodity={commodity}
                   market={market}
+                  datasetId={activeDatasetId}
                   arrivalsDeltaPct={simulationArrivalsPct}
                   demandDeltaPct={simulationDemandPct}
                   onChangeSimulation={(arr, dem) => {

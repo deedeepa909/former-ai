@@ -80,12 +80,23 @@ export async function forecastImportedDataset(
   commodity: string,
   market: string,
   days: number,
-  model: 'Naive' | 'MA7'
+  model: 'Naive' | 'MA7' | 'SeasonalMA'
 ) {
   const { data } = await apiClient.post(
     `/api/datasets/${encodeURIComponent(datasetId)}/forecast`,
     null,
     { params: { commodity, market, days, model } }
   );
+  return data;
+}
+
+export async function generateSyntheticDataset(seed = 42): Promise<{
+  dataset_id: string;
+  records_after_imputation: number;
+  metadata: Record<string, unknown>;
+}> {
+  const { data } = await apiClient.post('/api/synthetic/generate', null, {
+    params: { seed },
+  });
   return data;
 }

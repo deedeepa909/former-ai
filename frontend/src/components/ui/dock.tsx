@@ -197,16 +197,15 @@ export const DockItem: React.FC<DockItemProps> = ({
       )}
     >
       {React.Children.map(children, (child) => {
-        if (React.isValidElement(child)) {
+        if (React.isValidElement(child) && (child.type === DockLabel || child.type === DockIcon)) {
           return React.cloneElement(
             child as React.ReactElement<{
               isHovered?: boolean;
               tooltipAlignment?: 'left' | 'center' | 'right';
             }>,
-            {
-              isHovered: isHoveredOrFocused,
-              tooltipAlignment,
-            }
+            child.type === DockLabel
+              ? { isHovered: isHoveredOrFocused, tooltipAlignment }
+              : { isHovered: isHoveredOrFocused }
           );
         }
         return child;
