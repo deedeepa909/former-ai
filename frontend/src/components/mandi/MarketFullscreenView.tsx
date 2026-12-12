@@ -3,7 +3,7 @@ import { motion } from 'framer-motion';
 import { Download, Minimize2, RefreshCw } from 'lucide-react';
 import { LiveBoardRecord, LiveBoardResponse } from '@/services/marketService';
 import { BoardConnectionStatus } from '@/hooks/useLiveMarketPrices';
-import { formatINR } from '@/utils/formatters';
+import { formatINR, formatISTTimestamp } from '@/utils/formatters';
 import { MarketFilters } from './MarketFilters';
 import { MarketStatusBadge } from './MarketStatusBadge';
 import { LiveMarketRow } from './LiveMarketRow';
@@ -123,7 +123,7 @@ export const MarketFullscreenView: React.FC<MarketFullscreenViewProps> = ({
             </div>
             <p className="mt-0.5 text-xs text-[#65756B]">
               Source: {meta?.source ?? 'AGMARKNET via data.gov.in'} · Latest Report:{' '}
-              {meta?.latest_report_date ?? '—'} · Last Refreshed: {meta?.fetched_at ?? '—'} · Showing{' '}
+              {meta?.latest_report_date ?? '—'} · Last Refreshed: {formatISTTimestamp(meta?.fetched_at)} · Showing{' '}
               {records.length} of {allRecords.length} records
             </p>
           </div>

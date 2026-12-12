@@ -2,18 +2,26 @@
 
 from __future__ import annotations
 
+import csv
 import os
 import re
 import time
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 
 import httpx
 
 from services.market_cache import MarketCache
-from services.market_history import upsert_and_enrich_changes
+from services.market_history import get_latest_cached_snapshots, upsert_and_enrich_changes
+
+CLEAN_CSV = Path(__file__).resolve().parent.parent / "ML_MODULE" / "datasets" / "processed" / "clean.csv"
 
 RESOURCE_URL = "https://api.data.gov.in/resource/9ef84268-d588-465a-a308-a864a43d0070"
+DEFAULT_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AgriPulse/1.0",
+    "Accept": "application/json",
+}
 IST = timezone(timedelta(hours=5, minutes=30))
 
 PRIORITY_MARKETS = [
@@ -134,7 +142,7 @@ def _fetch_upstream_pages(
             "api-key": api_key,
             "format": "json",
             "filters[state]": state,
-            "limit": 100,
+            "limit": 50,
             "offset": offset,
         }
         if commodity:
@@ -148,9 +156,14 @@ def _fetch_upstream_pages(
         resp: httpx.Response | None = None
         for attempt in range(3):
             try:
-                resp = httpx.get(RESOURCE_URL, params=params, timeout=15.0)
+                resp = httpx.get(
+                    RESOURCE_URL,
+                    params=params,
+                    headers=DEFAULT_HEADERS,
+                    timeout=60.0,
+                )
                 if resp.status_code in (429, 500, 502, 503, 504) and attempt < 2:
-                    time.sleep(0.6 * (2 ** attempt))
+                    time.sleep(0.8 * (2 ** attempt))
                     continue
                 resp.raise_for_status()
                 break
@@ -159,12 +172,13 @@ def _fetch_upstream_pages(
                 if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (401, 403, 400, 404):
                     raise LiveFeedError(f"Upstream HTTP {exc.response.status_code}: authentication or request error", 502) from None
                 if attempt < 2:
-                    time.sleep(0.6 * (2 ** attempt))
+                    time.sleep(0.8 * (2 ** attempt))
                     continue
                 raise LiveFeedError(f"Upstream AGMARKNET error: {type(exc).__name__}", 502) from None
 
         if resp is None:
-            raise LiveFeedError(f"Failed contacting AGMARKNET: {last_exc}", 502)
+            err_name = type(last_exc).__name__ if last_exc else "UnknownError"
+            raise LiveFeedError(f"Failed contacting AGMARKNET: {err_name}", 502)
 
         try:
             data = resp.json()
@@ -230,6 +244,91 @@ def _fetch_upstream_pages(
     return fetched_at, enriched
 
 
+def get_historical_board_fallback(
+    commodity: str | None = None,
+    market: str | None = None,
+    limit: int = 100,
+    offset: int = 0,
+) -> dict[str, Any]:
+    """Return observed historical records from clean.csv (explicitly marked as NOT live)."""
+    if not CLEAN_CSV.exists():
+        raise LiveFeedError("Historical dataset (clean.csv) not found.", status_code=500)
+
+    grouped: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    with CLEAN_CSV.open(newline="", encoding="utf-8") as f:
+        for r in csv.DictReader(f):
+            c = r.get("Commodity", "").strip()
+            m = r.get("Market", "").strip()
+            if not c or not m:
+                continue
+            if commodity and commodity.strip().lower() not in c.lower():
+                continue
+            if market and market.strip().lower() not in m.lower():
+                continue
+            grouped.setdefault((c, m), []).append(
+                {
+                    "date": r["Date"],
+                    "price": float(r["Modal_Price"]),
+                }
+            )
+
+    records: list[dict[str, Any]] = []
+    for (c, m), pts in sorted(grouped.items()):
+        pts.sort(key=lambda x: x["date"])
+        # Include last 3 observed dates per pair (18 rows total) so scrolling & price changes are real
+        tail = pts[-4:]
+        for idx in range(max(0, len(tail) - 3), len(tail)):
+            curr = tail[idx]
+            prev = tail[idx - 1] if idx > 0 else None
+            delta = round(curr["price"] - prev["price"], 2) if prev else None
+            pct = (
+                round(((curr["price"] - prev["price"]) / prev["price"]) * 100.0, 2)
+                if prev and prev["price"] > 0
+                else None
+            )
+            records.append(
+                {
+                    "state": "Karnataka",
+                    "district": m.split(" ")[0],
+                    "market": m,
+                    "commodity": c,
+                    "category": _classify_category(c),
+                    "variety": "Historical Extract",
+                    "grade": "FAQ",
+                    "min_price": None,
+                    "max_price": None,
+                    "modal_price": curr["price"],
+                    "unit": "INR/quintal",
+                    "report_date": curr["date"],
+                    "source": "Historical Dataset (clean.csv · Not Live)",
+                    "previous_modal_price": prev["price"] if prev else None,
+                    "previous_report_date": prev["date"] if prev else None,
+                    "price_change": delta,
+                    "price_change_pct": pct,
+                }
+            )
+
+    records.sort(key=lambda r: (r["report_date"], r["commodity"], r["market"]), reverse=True)
+    total = len(records)
+    sliced = records[offset : offset + limit]
+    latest_dt = max((r["report_date"] for r in records), default=None)
+
+    return {
+        "source": "Historical Dataset (clean.csv · Not Live)",
+        "resource_id": "historical-clean-csv",
+        "state": "Karnataka",
+        "connection_status": "historical",
+        "cached": False,
+        "is_live": False,
+        "fetched_at": "Historical Archive (2023-2024)",
+        "latest_report_date": latest_dt,
+        "total_records": total,
+        "limit": limit,
+        "offset": offset,
+        "records": sliced,
+    }
+
+
 def get_live_mandi_board(
     state: str = "Karnataka",
     district: str | None = None,
@@ -239,17 +338,49 @@ def get_live_mandi_board(
     limit: int = 100,
     offset: int = 0,
     force_refresh: bool = False,
+    mode: str = "live",
 ) -> dict[str, Any]:
+    if mode == "historical":
+        return get_historical_board_fallback(
+            commodity=commodity,
+            market=market,
+            limit=limit,
+            offset=offset,
+        )
+
     api_key = os.getenv("DATA_GOV_API_KEY", "").strip()
     if not api_key:
+        cached_rows, cached_at = get_latest_cached_snapshots(state=state, limit=limit)
+        if cached_rows:
+            return {
+                "source": "Cached AGMARKNET Reports (SQLite)",
+                "resource_id": "9ef84268-d588-465a-a308-a864a43d0070",
+                "state": state,
+                "connection_status": "cached",
+                "cached": True,
+                "is_live": False,
+                "fetched_at": cached_at or "",
+                "latest_report_date": max((r["report_date"] for r in cached_rows), default=None),
+                "total_records": len(cached_rows),
+                "limit": limit,
+                "offset": offset,
+                "records": cached_rows[offset : offset + limit],
+            }
         raise LiveFeedError("Government market feed is not configured.", status_code=503)
 
     cache_key = f"{state.lower()}|{commodity or ''}|{district or ''}|{market or ''}"
-    records, fetched_at, is_cached = _CACHE.get_or_fetch(
-        cache_key,
-        lambda: _fetch_upstream_pages(api_key, state=state, commodity=commodity, district=district, market=market),
-        force_refresh=force_refresh,
-    )
+    try:
+        records, fetched_at, is_cached = _CACHE.get_or_fetch(
+            cache_key,
+            lambda: _fetch_upstream_pages(api_key, state=state, commodity=commodity, district=district, market=market),
+            force_refresh=force_refresh,
+        )
+    except LiveFeedError:
+        cached_rows, cached_at = get_latest_cached_snapshots(state=state, limit=limit)
+        if cached_rows:
+            records, fetched_at, is_cached = cached_rows, (cached_at or ""), True
+        else:
+            raise
 
     filtered = records
     if district:

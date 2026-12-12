@@ -139,8 +139,9 @@ export interface LiveBoardResponse {
   source: string;
   resource_id: string;
   state: string;
-  connection_status: 'connected' | 'cached';
+  connection_status: 'connected' | 'cached' | 'historical';
   cached: boolean;
+  is_live?: boolean;
   fetched_at: string;
   latest_report_date: string | null;
   total_records: number;
@@ -167,6 +168,7 @@ export async function fetchLiveMarketBoard(
     limit?: number;
     offset?: number;
     force_refresh?: boolean;
+    mode?: 'live' | 'historical';
   } = {},
   signal?: AbortSignal
 ): Promise<LiveBoardOutcome> {

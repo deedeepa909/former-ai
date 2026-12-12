@@ -8,7 +8,9 @@ from fastapi import HTTPException
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
-load_dotenv(Path(__file__).resolve().parent / ".env")
+_BACKEND_DIR = Path(__file__).resolve().parent
+load_dotenv(_BACKEND_DIR / ".env")
+load_dotenv(_BACKEND_DIR.parent / ".env")
 
 from mandi_api import app  # noqa: E402  (includes api.py routes, CORS, and /market-prices)
 from ai.routes import router as ai_router  # noqa: E402
@@ -397,6 +399,7 @@ def api_live_markets(
     limit: int = 100,
     offset: int = 0,
     force_refresh: bool = False,
+    mode: str = "live",
 ) -> dict[str, Any]:
     if limit < 1 or limit > 500:
         raise HTTPException(422, "limit must be between 1 and 500")
@@ -412,6 +415,7 @@ def api_live_markets(
             limit=limit,
             offset=offset,
             force_refresh=force_refresh,
+            mode=mode,
         )
     except LiveFeedError as exc:
         raise HTTPException(exc.status_code, str(exc)) from None

@@ -24,6 +24,7 @@ import { MarketPriceComparisonChart } from '@/components/charts/MarketPriceCompa
 import { PriceTrendChart } from '@/components/charts/PriceTrendChart';
 import { SupplyDemandBarChart } from '@/components/charts/SupplyDemandBarChart';
 import { LiveMarketBoard } from '@/components/mandi/LiveMarketBoard';
+import { formatISTTimestamp } from '@/utils/formatters';
 import { MetricCard } from '@/components/common/MetricCard';
 import { StatusPill } from '@/components/common/StatusPill';
 import { CinematicHero } from '@/components/hero/CinematicHero';
@@ -233,7 +234,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
             <span className="text-[#192C22]">
               <strong>{mandiOutcome.data.source}:</strong> {matchedMandiRecord.market} ·{' '}
               {matchedMandiRecord.variety ?? 'Standard'} ({matchedMandiRecord.grade ?? 'FAQ'}) ·{' '}
-              ₹{Math.round(matchedMandiRecord.modal_price)}/q · Fetched {mandiOutcome.data.fetched_at}
+              ₹{Math.round(matchedMandiRecord.modal_price)}/q · Fetched {formatISTTimestamp(mandiOutcome.data.fetched_at)}
               {mandiOutcome.data.fallback ? ' (Cached fallback)' : ''}
             </span>
           ) : mandiOutcome && !mandiOutcome.ok ? (

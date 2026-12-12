@@ -25,20 +25,26 @@ export const MarketStatusBadge: React.FC<MarketStatusBadgeProps> = ({
       bg: 'bg-[#EEF7F1] border-[#C6E6D0]',
       dot: 'bg-[#247A4B]',
       text: 'text-[#174D35]',
-      label: 'Connected',
+      label: 'AGMARKNET Connected',
       pulse: true,
     },
     cached: {
       bg: 'bg-[#FFF8ED] border-[#FFE2AD]',
       dot: 'bg-[#F4A340]',
       text: 'text-[#B87520]',
-      label: 'Cached Data',
+      label: 'Cached Market Data',
+    },
+    historical: {
+      bg: 'bg-[#FFF8ED] border-[#F4A340]/45',
+      dot: 'bg-[#658000]',
+      text: 'text-[#658000]',
+      label: 'Historical (Not Live)',
     },
     offline: {
-      bg: 'bg-[#F5F8F5] border-[#192C22]/15',
-      dot: 'bg-[#65756B]',
-      text: 'text-[#65756B]',
-      label: 'Offline',
+      bg: 'bg-[#FEF1F0] border-[#F7C6C2]',
+      dot: 'bg-[#DC5B52]',
+      text: 'text-[#DC5B52]',
+      label: 'Government Feed Unavailable',
     },
     unconfigured: {
       bg: 'bg-[#FEF1F0] border-[#F7C6C2]',
@@ -50,7 +56,7 @@ export const MarketStatusBadge: React.FC<MarketStatusBadgeProps> = ({
       bg: 'bg-[#FEF1F0] border-[#F7C6C2]',
       dot: 'bg-[#DC5B52]',
       text: 'text-[#DC5B52]',
-      label: 'API Unavailable',
+      label: 'Government Feed Unavailable',
     },
   };
 

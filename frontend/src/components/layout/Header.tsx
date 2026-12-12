@@ -183,7 +183,11 @@ export const Header: React.FC<HeaderProps> = ({
               <h1 className="truncate text-base font-bold text-[#192C22] sm:text-lg">
                 {pageTitle}
               </h1>
-              <DemoBadge compact className="hidden md:inline-flex" />
+              <DemoBadge
+                datasetId={datasetId}
+                importedDatasetLabel={importedDatasetLabel}
+                className="hidden md:inline-flex"
+              />
             </div>
           </div>
         </div>
@@ -421,7 +425,7 @@ export const Header: React.FC<HeaderProps> = ({
           {/* Initials Avatar */}
           <div
             className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#174D35] to-[#103D29] text-xs font-bold text-[#FFE2AD] shadow-xs sm:flex"
-            title="AgriPulse Demo Workspace"
+            title="AgriPulse AI Workspace"
             aria-label="User profile initials AP"
           >
             AP
@@ -429,9 +433,13 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       </div>
 
-      {/* Mobile Demo Banner */}
+      {/* Mobile Data Source Banner */}
       <div className="flex justify-center border-t border-[#192C22]/6 bg-[#FFF8ED]/75 px-3 py-1 md:hidden">
-        <DemoBadge compact />
+        <DemoBadge
+          compact
+          datasetId={datasetId}
+          importedDatasetLabel={importedDatasetLabel}
+        />
       </div>
     </header>
   );

@@ -145,3 +145,47 @@ def get_snapshot_history(
         return [dict(r) for r in rows]
     finally:
         conn.close()
+
+
+def get_latest_cached_snapshots(
+    state: str = "Karnataka",
+    limit: int = 200,
+) -> tuple[list[dict[str, Any]], str | None]:
+    """Return latest previously fetched government snapshots stored in SQLite."""
+    if not DB_PATH.exists():
+        return [], None
+    conn = _init_db()
+    try:
+        rows = conn.execute(
+            """
+            SELECT state, district, market, commodity, variety, grade, unit,
+                   report_date, min_price, max_price, modal_price, fetched_at
+            FROM mandi_price_snapshots
+            WHERE state = ?
+            ORDER BY report_date DESC, fetched_at DESC
+            LIMIT 1000
+            """,
+            (state,),
+        ).fetchall()
+        if not rows:
+            return [], None
+
+        latest_map: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+        latest_fetched: str | None = None
+        for r in rows:
+            d = dict(r)
+            if latest_fetched is None or d["fetched_at"] > latest_fetched:
+                latest_fetched = d["fetched_at"]
+            k = (d["market"], d["commodity"], d["variety"], d["grade"])
+            if k not in latest_map:
+                latest_map[k] = {
+                    **d,
+                    "category": "Other",
+                    "source": "Cached AGMARKNET Reports (SQLite)",
+                }
+
+        deduped = list(latest_map.values())[:limit]
+        enriched = upsert_and_enrich_changes(deduped, latest_fetched or "")
+        return enriched, latest_fetched
+    finally:
+        conn.close()

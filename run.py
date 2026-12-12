@@ -56,10 +56,22 @@ def main() -> int:
     npm_cmd = "npm.cmd" if os.name == "nt" else "npm"
     port = os.environ.get("PORT", "8000")
 
+    backend_env = os.environ.copy()
+    for env_file in (ROOT / "backend" / ".env", ROOT / ".env"):
+        if env_file.exists():
+            try:
+                from dotenv import dotenv_values
+                for k, v in dotenv_values(env_file).items():
+                    if v and not backend_env.get(k):
+                        backend_env[k] = v
+            except Exception:
+                pass
+
     procs = [
         subprocess.Popen(
             [sys.executable, "-m", "uvicorn", "main:app", "--host", "127.0.0.1", "--port", port],
             cwd=str(ROOT / "backend"),
+            env=backend_env,
         ),
         subprocess.Popen(
             [npm_cmd, "run", "dev", "--", "--port", "5173"],

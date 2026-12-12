@@ -5,6 +5,7 @@ from fastapi import HTTPException
 import httpx
 
 URL="https://api.data.gov.in/resource/9ef84268-d588-465a-a308-a864a43d0070"
+DEFAULT_HEADERS={"User-Agent":"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AgriPulse/1.0","Accept":"application/json"}
 IST=timezone(timedelta(hours=5,minutes=30))
 cache={}
 lock=threading.Lock()
@@ -31,10 +32,24 @@ def reason(exc):
 def load(crop,key):
     rows=[]
     offset=0
-    for _ in range(50):
-        r=httpx.get(URL,params={'api-key':key,'format':'json','filters[state]':'Karnataka',
-          'filters[commodity]':crop,'limit':100,'offset':offset},timeout=30)
-        r.raise_for_status()
+    for _ in range(20):
+        r=None
+        for attempt in range(3):
+            try:
+                r=httpx.get(URL,params={'api-key':key,'format':'json','filters[state]':'Karnataka',
+                  'filters[commodity]':crop,'limit':50,'offset':offset},headers=DEFAULT_HEADERS,timeout=60.0)
+                if r.status_code in (429,500,502,503,504) and attempt<2:
+                    time.sleep(0.8*(2**attempt))
+                    continue
+                r.raise_for_status()
+                break
+            except (httpx.TimeoutException,httpx.ConnectError) as exc:
+                if attempt<2:
+                    time.sleep(0.8*(2**attempt))
+                    continue
+                raise exc from None
+        if r is None:
+            raise FeedError('No response received from api.data.gov.in')
         try: data=r.json()
         except ValueError: raise FeedError('Received non-JSON response from upstream') from None
         if not isinstance(data,dict):raise FeedError('Unexpected JSON format')

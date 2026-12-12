@@ -1,6 +1,7 @@
 import os
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 from fastapi.testclient import TestClient
@@ -10,6 +11,7 @@ sys.path.insert(0, str(BACKEND_DIR))
 
 from main import app  # noqa: E402
 from services.live_market_service import _CACHE  # noqa: E402
+import services.market_history as market_history  # noqa: E402
 from services.market_history import get_snapshot_history, upsert_and_enrich_changes  # noqa: E402
 
 
@@ -29,17 +31,38 @@ class _MockResp:
 class LiveMarketBoardTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
+        cls._tmp_dir = tempfile.TemporaryDirectory()
+        cls._orig_db_path = market_history.DB_PATH
+        market_history.DB_PATH = Path(cls._tmp_dir.name) / "test_live_mandi_history.db"
         cls.client = TestClient(app)
 
-    def test_missing_api_key_returns_503_honestly(self) -> None:
+    @classmethod
+    def tearDownClass(cls) -> None:
+        market_history.DB_PATH = cls._orig_db_path
+        cls._tmp_dir.cleanup()
+
+    def test_missing_api_key_uses_sqlite_cache_or_returns_503(self) -> None:
         old = os.environ.pop("DATA_GOV_API_KEY", None)
         try:
             r = self.client.get("/api/markets/live")
-            self.assertEqual(r.status_code, 503)
-            self.assertEqual(r.json()["detail"], "Government market feed is not configured.")
+            if r.status_code == 200:
+                self.assertEqual(r.json()["connection_status"], "cached")
+                self.assertTrue(r.json()["cached"])
+            else:
+                self.assertEqual(r.status_code, 503)
+                self.assertEqual(r.json()["detail"], "Government market feed is not configured.")
         finally:
             if old is not None:
                 os.environ["DATA_GOV_API_KEY"] = old
+
+    def test_historical_fallback_mode(self) -> None:
+        r = self.client.get("/api/markets/live", params={"mode": "historical"})
+        self.assertEqual(r.status_code, 200)
+        data = r.json()
+        self.assertEqual(data["connection_status"], "historical")
+        self.assertFalse(data["is_live"])
+        self.assertEqual(data["latest_report_date"], "2024-12-31")
+        self.assertEqual(data["total_records"], 18)
 
     def test_sqlite_history_and_price_change_math(self) -> None:
         day1 = [

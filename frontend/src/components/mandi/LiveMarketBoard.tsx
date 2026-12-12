@@ -13,6 +13,7 @@ import { useLiveMarketPrices } from '@/hooks/useLiveMarketPrices';
 import { makeRecordKey, useMarketFilters } from '@/hooks/useMarketFilters';
 import { usePriceChange } from '@/hooks/usePriceChange';
 import { LiveBoardRecord } from '@/services/marketService';
+import { formatISTTimestamp } from '@/utils/formatters';
 import { LiveMarketTable } from './LiveMarketTable';
 import { MarketDetailPanel } from './MarketDetailPanel';
 import { MarketFilters } from './MarketFilters';
@@ -21,8 +22,16 @@ import { MarketPriceCard } from './MarketPriceCard';
 import { MarketStatusBadge } from './MarketStatusBadge';
 
 export const LiveMarketBoard: React.FC = () => {
-  const { records, meta, status, statusMessage, isRefreshing, refresh } =
-    useLiveMarketPrices();
+  const {
+    records,
+    meta,
+    status,
+    statusMessage,
+    isRefreshing,
+    refresh,
+    loadHistoricalFallback,
+    tryLiveFeed,
+  } = useLiveMarketPrices();
 
   const filters = useMarketFilters(records);
   const flashes = usePriceChange(records);
@@ -62,7 +71,7 @@ export const LiveMarketBoard: React.FC = () => {
               </h2>
               <MarketStatusBadge status={status} message={statusMessage} />
               <span className="rounded-full border border-[#192C22]/10 bg-white/80 px-2.5 py-0.5 text-[11px] font-semibold text-[#65756B]">
-                AGMARKNET · data.gov.in
+                {meta?.source ?? 'AGMARKNET · data.gov.in'}
               </span>
             </div>
             <p className="mt-0.5 text-xs text-[#65756B]">
@@ -74,7 +83,7 @@ export const LiveMarketBoard: React.FC = () => {
               </span>
               <span>·</span>
               <span>
-                Last Refreshed: <strong className="text-[#192C22]">{meta?.fetched_at ?? '—'}</strong>
+                Last Refreshed: <strong className="text-[#192C22]">{formatISTTimestamp(meta?.fetched_at)}</strong>
               </span>
               <span>·</span>
               <span>
@@ -133,6 +142,16 @@ export const LiveMarketBoard: React.FC = () => {
             <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
             Refresh
           </button>
+
+          {status === 'historical' && (
+            <button
+              type="button"
+              onClick={tryLiveFeed}
+              className="inline-flex items-center gap-1 rounded-full border border-[#174D35]/25 bg-[#EEF7F1] px-3 py-1.5 text-xs font-semibold text-[#174D35] hover:bg-[#C6E6D0]/50"
+            >
+              Try Live Feed
+            </button>
+          )}
 
           <button
             type="button"
@@ -197,13 +216,22 @@ export const LiveMarketBoard: React.FC = () => {
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={refresh}
-              className="rounded-full bg-white px-3.5 py-1.5 font-semibold text-[#174D35] shadow-xs hover:bg-[#EEF7F1]"
-            >
-              Retry
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={loadHistoricalFallback}
+                className="rounded-full bg-[#174D35] px-4 py-1.5 font-semibold text-white shadow-xs hover:bg-[#103D29]"
+              >
+                View Historical Market Prices (2023–2024)
+              </button>
+              <button
+                type="button"
+                onClick={refresh}
+                className="rounded-full bg-white px-3.5 py-1.5 font-semibold text-[#174D35] shadow-xs hover:bg-[#EEF7F1]"
+              >
+                Retry Live Feed
+              </button>
+            </div>
           </div>
         ) : filters.filtered.length === 0 ? (
           <div className="rounded-2xl border border-[#192C22]/8 bg-white/80 p-6 text-center text-xs text-[#65756B]">
