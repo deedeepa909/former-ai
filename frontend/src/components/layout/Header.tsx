@@ -226,7 +226,7 @@ export const Header: React.FC<HeaderProps> = ({
                   {filteredEntries.length === 0 ? (
                     <div className="px-4 py-3 text-xs text-[#65756B]">
                       No crop-market match for &ldquo;{query}&rdquo;. Try
-                      Tomato, Onion, Davanagere, Bengaluru, Mysuru, or 2120.
+                      Tomato, Onion, Davangere, Chikkamagalore, Mysore, or Bengaluru.
                     </div>
                   ) : (
                     <ul className="divide-y divide-[#192C22]/6 py-1">

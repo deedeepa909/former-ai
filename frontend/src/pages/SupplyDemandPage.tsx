@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Archive,
@@ -8,6 +8,9 @@ import {
   ShoppingBasket,
   Truck,
 } from 'lucide-react';
+import { postScenario, ScenarioResponse } from '../services/scenarioService';
+import { ML_SUPPORTED_MARKETS, normalizeToBackendMarket } from '../services/marketService';
+import { BASE_DEMAND_Q, EXPECTED_ARRIVALS_Q } from '../data/demoData';
 import { SupplyDemandBarChart } from '../components/charts/SupplyDemandBarChart';
 import { MetricCard } from '../components/common/MetricCard';
 import { StatusPill } from '../components/common/StatusPill';
@@ -41,6 +44,41 @@ export const SupplyDemandPage: React.FC<SupplyDemandPageProps> = ({
 }) => {
   const current = getSupplyDemandMetrics(commodity, market);
   const allMarkets = MARKETS.map((m) => getSupplyDemandMetrics(commodity, m));
+  const [backendScenario, setBackendScenario] = useState<ScenarioResponse | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const inputs = Object.fromEntries(
+      ML_SUPPORTED_MARKETS.map((m) => [
+        m,
+        {
+          arrivals: EXPECTED_ARRIVALS_Q[commodity][m],
+          demand: BASE_DEMAND_Q,
+          free_storage: 100,
+          transport: 50,
+          arrival_change_pct: 0,
+          demand_change_pct: 0,
+        },
+      ])
+    ) as Record<(typeof ML_SUPPORTED_MARKETS)[number], {
+      arrivals: number;
+      demand: number;
+      free_storage: number;
+      transport: number;
+      arrival_change_pct: number;
+      demand_change_pct: number;
+    }>;
+
+    void postScenario(
+      { commodity, day: 1, quantity: 10, model: 'ARIMA', inputs },
+      controller.signal
+    ).then((res) => {
+      if (!controller.signal.aborted && res.ok) {
+        setBackendScenario(res.data);
+      }
+    });
+    return () => controller.abort();
+  }, [commodity]);
 
   return (
     <div className="space-y-5">
@@ -241,6 +279,20 @@ export const SupplyDemandPage: React.FC<SupplyDemandPageProps> = ({
               Stock ({current.openingStock} q).{' '}
               <strong>Net Requirement</strong> = Estimated Demand + Target
               Closing Stock ({current.targetClosingStock} q).
+              {backendScenario && normalizeToBackendMarket(market) && (
+                <>
+                  {' '}
+                  <strong>Backend /scenario ({normalizeToBackendMarket(market)}):</strong>{' '}
+                  {(() => {
+                    const row = backendScenario.baseline.find(
+                      (r) => r.market === normalizeToBackendMarket(market)
+                    );
+                    return row
+                      ? `Status "${row.status}" (excess ${row.excess_q} q, shortage ${row.shortage_q} q assuming 100 q free storage; demand is an assumed input).`
+                      : '';
+                  })()}
+                </>
+              )}
             </p>
           </div>
         </AnimatedCard>

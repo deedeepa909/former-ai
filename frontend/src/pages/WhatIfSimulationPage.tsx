@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   Boxes,
@@ -7,6 +7,9 @@ import {
   ShoppingBag,
   SlidersHorizontal,
 } from 'lucide-react';
+import { EXPECTED_ARRIVALS_Q, BASE_DEMAND_Q } from '../data/demoData';
+import { ML_SUPPORTED_MARKETS, normalizeToBackendMarket } from '../services/marketService';
+import { postScenario, ScenarioResponse } from '../services/scenarioService';
 import { SimulationComparisonChart } from '../components/charts/SimulationComparisonChart';
 import { StatusPill } from '../components/common/StatusPill';
 import { BalanceGaugeIllustration } from '../components/illustrations/AgriculturalGraphics';
@@ -43,6 +46,54 @@ export const WhatIfSimulationPage: React.FC<WhatIfSimulationPageProps> = ({
 
   const arrivalsDeltaPct = controlledArr ?? localArr;
   const demandDeltaPct = controlledDem ?? localDem;
+  const [backendScenario, setBackendScenario] = useState<ScenarioResponse | null>(null);
+  const [scenarioError, setScenarioError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      const targetBackend = normalizeToBackendMarket(market);
+      const inputs = Object.fromEntries(
+        ML_SUPPORTED_MARKETS.map((m) => [
+          m,
+          {
+            arrivals: EXPECTED_ARRIVALS_Q[commodity][m],
+            demand: BASE_DEMAND_Q,
+            free_storage: 100,
+            transport: 50,
+            arrival_change_pct: !targetBackend || targetBackend === m ? arrivalsDeltaPct : 0,
+            demand_change_pct: !targetBackend || targetBackend === m ? demandDeltaPct : 0,
+          },
+        ])
+      ) as Record<(typeof ML_SUPPORTED_MARKETS)[number], {
+        arrivals: number;
+        demand: number;
+        free_storage: number;
+        transport: number;
+        arrival_change_pct: number;
+        demand_change_pct: number;
+      }>;
+
+      void postScenario(
+        { commodity, day: 1, quantity: 10, model: 'ARIMA', inputs },
+        controller.signal
+      ).then((res) => {
+        if (controller.signal.aborted) return;
+        if (res.ok) {
+          setBackendScenario(res.data);
+          setScenarioError(null);
+        } else if (res.reason !== 'canceled') {
+          setBackendScenario(null);
+          setScenarioError(res.message);
+        }
+      });
+    }, 250);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [commodity, market, arrivalsDeltaPct, demandDeltaPct]);
 
   const setArrivalsDeltaPct = (val: number) => {
     setLocalArr(val);
@@ -417,6 +468,33 @@ export const WhatIfSimulationPage: React.FC<WhatIfSimulationPageProps> = ({
           />
         </AnimatedCard>
       </section>
+      {/* Backend /scenario Verification Strip */}
+      <div className="card-surface border-[#C6E6D0] bg-white p-4 text-xs">
+        {backendScenario ? (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="rounded-full bg-[#EEF7F1] px-2.5 py-0.5 font-semibold text-[#174D35]">
+                Backend POST /scenario Connected
+              </span>
+              <span className="ml-2 text-[#192C22]">
+                {(() => {
+                  const target = normalizeToBackendMarket(market) ?? 'Davangere';
+                  const baseRow = backendScenario.baseline.find((r) => r.market === target);
+                  const simRow = backendScenario.scenario.find((r) => r.market === target);
+                  if (!baseRow || !simRow) return backendScenario.assumptions;
+                  return `${target} (${simRow.date}): Baseline ${baseRow.status} (excess ${baseRow.excess_q} q / shortage ${baseRow.shortage_q} q) → Simulated ${simRow.status} (excess ${simRow.excess_q} q / shortage ${simRow.shortage_q} q) · Free storage: 100 q.`;
+                })()}
+              </span>
+            </div>
+          </div>
+        ) : (
+          <span className="text-[#65756B]">
+            {scenarioError
+              ? `Backend /scenario offline (${scenarioError}). Showing local stock-balance simulation.`
+              : 'Syncing scenario with POST /scenario...'}
+          </span>
+        )}
+      </div>
     </div>
   );
 };

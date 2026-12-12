@@ -1,5 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Calendar, Cpu, Info, TrendingDown, TrendingUp } from 'lucide-react';
+import {
+  AlertTriangle,
+  Calendar,
+  Cpu,
+  Info,
+  RefreshCw,
+  TrendingDown,
+  TrendingUp,
+} from 'lucide-react';
 import { PriceTrendChart } from '../components/charts/PriceTrendChart';
 import { CropGraphic } from '../components/illustrations/AgriculturalGraphics';
 import {
@@ -7,23 +15,25 @@ import {
   AnimatedCounter,
   CropTransition,
 } from '../components/motion/MotionPrimitives';
-import { SAMPLE_MAE_RS_PER_Q, SAMPLE_RMSE_RS_PER_Q } from '../data/demoData';
 import {
-  fetchMlForecast,
-  fetchMlMetrics,
+  fetchHistorical,
+  fetchMetrics,
+  fetchPrediction,
+  HistoricalResponse,
   ML_MODELS,
   MlMetricRecord,
   MlModelName,
   MlPredictResponse,
-  toBackendMarket,
-} from '../services/marketApiService';
-import { Commodity, ForecastDayCard, HorizonDays, Market, PriceSeriesPoint } from '../types/market';
-import { formatINR } from '../utils/formatters';
+} from '../services/predictionService';
+import { normalizeToBackendMarket } from '../services/marketService';
 import {
-  getForecastCards,
-  getModalPrice,
-  getPriceSeries,
-} from '../utils/marketCalculations';
+  Commodity,
+  ForecastDayCard,
+  HorizonDays,
+  Market,
+  PriceSeriesPoint,
+} from '../types/market';
+import { formatINR } from '../utils/formatters';
 
 interface PriceForecastingPageProps {
   commodity: Commodity;
@@ -40,47 +50,70 @@ export const PriceForecastingPage: React.FC<PriceForecastingPageProps> = ({
 }) => {
   const [selectedModel, setSelectedModel] = useState<MlModelName>('ARIMA');
   const [mlForecast, setMlForecast] = useState<MlPredictResponse | null>(null);
+  const [historicalData, setHistoricalData] = useState<HistoricalResponse | null>(null);
   const [mlMetrics, setMlMetrics] = useState<MlMetricRecord[] | null>(null);
-  const [fallbackNote, setFallbackNote] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [errorState, setErrorState] = useState<{
+    kind: 'unsupported_market' | 'offline' | 'http';
+    message: string;
+  } | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
-    void fetchMlMetrics(controller.signal).then((m) => {
+    void fetchMetrics(controller.signal).then((m) => {
       if (m) setMlMetrics(m);
     });
     return () => controller.abort();
-  }, []);
+  }, [reloadTick]);
 
   useEffect(() => {
     const controller = new AbortController();
-    void fetchMlForecast(
-      commodity,
-      market,
-      horizonDays,
-      selectedModel,
-      controller.signal
-    )
-      .then((res) => {
-        if (res.ok) {
-          setMlForecast(res.data);
-          setFallbackNote(null);
-        } else {
+    const backendMarket = normalizeToBackendMarket(market);
+
+    if (!backendMarket) {
+      setMlForecast(null);
+      setHistoricalData(null);
+      setLoading(false);
+      setErrorState({
+        kind: 'unsupported_market',
+        message: 'Forecast unavailable for this market.',
+      });
+      return () => controller.abort();
+    }
+
+    setLoading(true);
+    setErrorState(null);
+
+    void Promise.all([
+      fetchPrediction(commodity, market, horizonDays, selectedModel, controller.signal),
+      fetchHistorical(commodity, market, 14, controller.signal),
+    ])
+      .then(([predRes, histRes]) => {
+        if (controller.signal.aborted) return;
+        setLoading(false);
+        if (predRes.ok) {
+          setMlForecast(predRes.data);
+          setHistoricalData(histRes);
+          setErrorState(null);
+        } else if (predRes.reason !== 'canceled') {
           setMlForecast(null);
-          setFallbackNote(res.message);
+          setHistoricalData(null);
+          setErrorState({
+            kind: predRes.reason,
+            message: predRes.message,
+          });
         }
       })
       .catch(() => {
-        // Ignore aborts
+        if (!controller.signal.aborted) setLoading(false);
       });
-    return () => controller.abort();
-  }, [commodity, market, horizonDays, selectedModel]);
 
-  const modalPrice = getModalPrice(commodity, market);
-  const demoSeries = getPriceSeries(commodity, market, horizonDays);
-  const demoCards = getForecastCards(commodity, market, horizonDays);
+    return () => controller.abort();
+  }, [commodity, market, horizonDays, selectedModel, reloadTick]);
 
   const activeMetric = useMemo(() => {
-    const backendMarket = toBackendMarket(market);
+    const backendMarket = normalizeToBackendMarket(market);
     if (!mlMetrics || !backendMarket) return null;
     return (
       mlMetrics.find(
@@ -92,34 +125,48 @@ export const PriceForecastingPage: React.FC<PriceForecastingPageProps> = ({
     );
   }, [mlMetrics, commodity, market, selectedModel]);
 
+  const latestHistoricalPrice = useMemo(() => {
+    if (!historicalData || historicalData.records.length === 0) {
+      return mlForecast?.predicted_prices[0] ?? 0;
+    }
+    return historicalData.records[historicalData.records.length - 1].modal_price;
+  }, [historicalData, mlForecast]);
+
   const series: PriceSeriesPoint[] = useMemo(() => {
-    if (!mlForecast) return demoSeries;
-    const hist = demoSeries.filter((p) => p.historicalPrice !== null);
-    const boundary = hist[hist.length - 1];
-    const basePrice = mlForecast.predicted_prices[0] ?? modalPrice;
-    const points: PriceSeriesPoint[] = hist.map((p, idx) =>
-      idx === hist.length - 1
-        ? { ...p, historicalPrice: basePrice, forecastPrice: basePrice, isBoundary: true }
-        : p
-    );
+    if (!mlForecast) return [];
+    const points: PriceSeriesPoint[] = [];
+    const histRecords = historicalData?.records ?? [];
+
+    histRecords.forEach((rec, idx) => {
+      const isLast = idx === histRecords.length - 1;
+      points.push({
+        dateLabel: rec.date.slice(5),
+        isoDay: idx + 1,
+        historicalPrice: rec.modal_price,
+        forecastPrice: isLast ? rec.modal_price : null,
+        isBoundary: isLast,
+      });
+    });
+
     mlForecast.dates.forEach((dt, idx) => {
-      const pred = Math.round(mlForecast.predicted_prices[idx] ?? basePrice);
+      const pred = Math.round(mlForecast.predicted_prices[idx] ?? 0);
       points.push({
         dateLabel: dt.slice(5),
-        isoDay: (boundary?.isoDay ?? 13) + idx + 1,
+        isoDay: histRecords.length + idx + 1,
         historicalPrice: null,
         forecastPrice: pred,
       });
     });
+
     return points;
-  }, [mlForecast, demoSeries, modalPrice]);
+  }, [mlForecast, historicalData]);
 
   const cards: ForecastDayCard[] = useMemo(() => {
-    if (!mlForecast) return demoCards;
-    const basePrice = mlForecast.predicted_prices[0] ?? modalPrice;
+    if (!mlForecast) return [];
+    const basePrice = latestHistoricalPrice || mlForecast.predicted_prices[0] || 0;
     return mlForecast.dates.map((dt, idx) => {
-      const pred = Math.round(mlForecast.predicted_prices[idx] ?? basePrice);
-      const delta = pred - basePrice;
+      const pred = Math.round(mlForecast.predicted_prices[idx] ?? 0);
+      const delta = pred - Math.round(basePrice);
       const deltaPct = basePrice === 0 ? 0 : (delta / basePrice) * 100;
       return {
         dateLabel: dt,
@@ -130,10 +177,7 @@ export const PriceForecastingPage: React.FC<PriceForecastingPageProps> = ({
         deltaPct,
       };
     });
-  }, [mlForecast, demoCards, modalPrice]);
-
-  const displayMae = activeMetric ? Math.round(activeMetric.MAE) : SAMPLE_MAE_RS_PER_Q;
-  const displayRmse = activeMetric ? Math.round(activeMetric.RMSE) : SAMPLE_RMSE_RS_PER_Q;
+  }, [mlForecast, latestHistoricalPrice]);
 
   return (
     <div className="space-y-5">
@@ -150,30 +194,40 @@ export const PriceForecastingPage: React.FC<PriceForecastingPageProps> = ({
             </div>
           </CropTransition>
           <div>
-            <h2 className="text-base font-bold text-[#192C22] sm:text-lg">
-              {commodity} Price Forecast — {market}
-            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base font-bold text-[#192C22] sm:text-lg">
+                {commodity} Price Forecast — {market}
+              </h2>
+              {mlForecast && (
+                <span className="rounded-full bg-[#EEF7F1] px-2.5 py-0.5 text-[11px] font-semibold text-[#174D35]">
+                  Historical ML Forecast · as of {mlForecast.as_of}
+                </span>
+              )}
+            </div>
             <p className="mt-0.5 text-xs text-[#65756B]">
-              Current modal price ({formatINR(modalPrice)}/q) at last sample
-              date Jun 13 connected to {horizonDays}-day outlook
+              {mlForecast
+                ? `Last observed price (${formatINR(latestHistoricalPrice)}/q on ${historicalData?.as_of ?? mlForecast.as_of}) → ${horizonDays}-day ${selectedModel} forecast`
+                : 'Connected to /predict, /metrics, and /historical on unified FastAPI backend'}
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2 rounded-full border border-[#FFE2AD] bg-[#FFF8ED] px-3.5 py-1.5 text-xs">
-            <span className="font-medium text-[#65756B]">
-              {activeMetric ? `${selectedModel} MAE:` : 'Sample MAE:'}
-            </span>
-            <span className="font-bold text-[#192C22] tabular-nums">
-              ₹{displayMae}/q
-            </span>
-            <span className="text-[#65756B]">·</span>
-            <span className="font-medium text-[#65756B]">RMSE:</span>
-            <span className="font-bold text-[#192C22] tabular-nums">
-              ₹{displayRmse}/q
-            </span>
-          </div>
+          {activeMetric && (
+            <div className="flex items-center gap-2 rounded-full border border-[#FFE2AD] bg-[#FFF8ED] px-3.5 py-1.5 text-xs">
+              <span className="font-medium text-[#65756B]">
+                {selectedModel} MAE:
+              </span>
+              <span className="font-bold text-[#192C22] tabular-nums">
+                ₹{Math.round(activeMetric.MAE)}/q
+              </span>
+              <span className="text-[#65756B]">·</span>
+              <span className="font-medium text-[#65756B]">RMSE:</span>
+              <span className="font-bold text-[#192C22] tabular-nums">
+                ₹{Math.round(activeMetric.RMSE)}/q
+              </span>
+            </div>
+          )}
 
           <div
             role="group"
@@ -220,105 +274,142 @@ export const PriceForecastingPage: React.FC<PriceForecastingPageProps> = ({
         </div>
       </AnimatedCard>
 
-      {/* Connected Historical & Forecast Chart */}
-      <AnimatedCard index={1} hoverLift={false} className="card-surface p-4 sm:p-6">
-        <PriceTrendChart data={series} height={310} />
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#192C22]/6 pt-3 text-xs text-[#65756B]">
-          <div className="flex flex-wrap items-center gap-4">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-0.5 w-5 rounded-full bg-[#247A4B]" />
-              Sample History (Jun 1–13)
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-0.5 w-5 border-t-2 border-dashed border-[#E9A23B]" />
-              Illustrative Forecast (Jun 14–Jun {13 + horizonDays})
-            </span>
+      {/* Unavailable / Offline / Loading States */}
+      {loading && (
+        <div className="card-surface p-6 text-center text-xs font-medium text-[#65756B]">
+          Loading {selectedModel} forecast and historical dataset observations...
+        </div>
+      )}
+
+      {!loading && errorState && (
+        <div
+          role="alert"
+          className="card-surface flex flex-wrap items-center justify-between gap-3 border-[#F7C6C2] bg-[#FEF1F0] p-5"
+        >
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[#DC5B52]" />
+            <div>
+              <p className="text-sm font-bold text-[#DC5B52]">
+                {errorState.kind === 'unsupported_market'
+                  ? 'Forecast unavailable for this market.'
+                  : 'ML Forecast Service Unavailable'}
+              </p>
+              <p className="mt-0.5 text-xs text-[#192C22]/85">
+                {errorState.kind === 'unsupported_market'
+                  ? `${market} does not have a trained 2023–2024 ML model (supported markets: Davangere, Chikkamagalore, Mysore (Bandipalya)). Bengaluru is never conflated with Chikkamagalore.`
+                  : errorState.message}
+              </p>
+            </div>
           </div>
-          <span>Connected at Jun 13 boundary</span>
-        </div>
-      </AnimatedCard>
-
-      {/* Per-Date Forecast Cards */}
-      <section aria-label="Per-date forecast cards">
-        <div className="mb-3 flex items-center justify-between">
-          <h3 className="text-sm font-bold text-[#192C22]">
-            Daily Outlook ({cards.length} Forecast Days)
-          </h3>
-          <span className="text-xs text-[#65756B]">
-            Compared against Jun 13 modal ({formatINR(modalPrice)}/q)
-          </span>
-        </div>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
-          {cards.map((card, idx) => {
-            const isUp = card.deltaFromCurrent >= 0;
-            return (
-              <AnimatedCard
-                key={card.dateLabel}
-                index={idx}
-                className="card-surface flex flex-col justify-between p-4"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#65756B]">
-                    <Calendar className="h-3.5 w-3.5 text-[#B87520]" />
-                    {card.dateLabel} (Day +{card.dayIndex})
-                  </span>
-                  <span
-                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums ${
-                      isUp
-                        ? 'bg-[#EEF7F1] text-[#174D35]'
-                        : 'bg-[#FEF1F0] text-[#DC5B52]'
-                    }`}
-                  >
-                    {isUp ? (
-                      <TrendingUp className="h-3 w-3" />
-                    ) : (
-                      <TrendingDown className="h-3 w-3" />
-                    )}
-                    {isUp ? '+' : ''}
-                    {formatINR(card.deltaFromCurrent)}
-                  </span>
-                </div>
-                <div className="mt-3 text-xl font-bold text-[#192C22] tabular-nums">
-                  <AnimatedCounter
-                    value={card.predictedPrice}
-                    format={(n) => formatINR(n)}
-                  />{' '}
-                  <span className="text-xs font-medium text-[#65756B]">
-                    / q
-                  </span>
-                </div>
-                <p className="mt-1 text-[11px] text-[#65756B] tabular-nums">
-                  {card.deltaPct >= 0 ? '+' : ''}
-                  {card.deltaPct.toFixed(2)}% vs Jun 13
-                </p>
-              </AnimatedCard>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Methodology & Sample Error Metrics */}
-      <div className="card-surface flex items-start gap-3 border-[#FFE2AD] bg-[#FFF8ED] p-4 text-xs text-[#192C22]/85">
-        <Info className="mt-0.5 h-4.5 w-4.5 shrink-0 text-[#B87520]" />
-        <p className="leading-relaxed">
-          {mlForecast ? (
-            <>
-              <strong>ML Backend Connected ({mlForecast.model}):</strong>{' '}
-              Showing historical 2025-01-01 to{' '}
-              {mlForecast.dates[mlForecast.dates.length - 1]} forecast for{' '}
-              {mlForecast.commodity} in {mlForecast.market} (as of{' '}
-              {mlForecast.as_of}, units: {mlForecast.unit}). Uses arrival
-              features: {mlForecast.uses_arrivals ? 'Yes (Onion RF)' : 'No'}.
-            </>
-          ) : (
-            <>
-              <strong>Illustrative Forecast Notice:</strong>{' '}
-              {fallbackNote ??
-                `Fixed sample offsets are added to the selected modal price to demonstrate the forecasting workflow. Sample MAE (₹${SAMPLE_MAE_RS_PER_Q}/q) and RMSE (₹${SAMPLE_RMSE_RS_PER_Q}/q) are illustrative only.`}
-            </>
+          {errorState.kind !== 'unsupported_market' && (
+            <button
+              type="button"
+              onClick={() => setReloadTick((t) => t + 1)}
+              className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-1.5 text-xs font-semibold text-[#192C22] shadow-xs hover:bg-[#F7F9F5]"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Retry
+            </button>
           )}
-        </p>
-      </div>
+        </div>
+      )}
+
+      {/* Connected Historical & Forecast Chart */}
+      {!loading && mlForecast && series.length > 0 && (
+        <>
+          <AnimatedCard index={1} hoverLift={false} className="card-surface p-4 sm:p-6">
+            <PriceTrendChart data={series} height={310} />
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#192C22]/6 pt-3 text-xs text-[#65756B]">
+              <div className="flex flex-wrap items-center gap-4">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-0.5 w-5 rounded-full bg-[#247A4B]" />
+                  Historical Dataset (up to {historicalData?.as_of ?? mlForecast.as_of})
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-0.5 w-5 border-t-2 border-dashed border-[#E9A23B]" />
+                  {selectedModel} Forecast ({mlForecast.dates[0]} to{' '}
+                  {mlForecast.dates[mlForecast.dates.length - 1]})
+                </span>
+              </div>
+              <span>
+                Cutoff: {mlForecast.as_of} · Unit: {mlForecast.unit}
+              </span>
+            </div>
+          </AnimatedCard>
+
+          {/* Per-Date Forecast Cards */}
+          <section aria-label="Per-date forecast cards">
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="text-sm font-bold text-[#192C22]">
+                Daily Outlook ({cards.length} Forecast Days)
+              </h3>
+              <span className="text-xs text-[#65756B]">
+                Compared against {mlForecast.as_of} price ({formatINR(latestHistoricalPrice)}/q)
+              </span>
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
+              {cards.map((card, idx) => {
+                const isUp = card.deltaFromCurrent >= 0;
+                return (
+                  <AnimatedCard
+                    key={card.dateLabel}
+                    index={idx}
+                    className="card-surface flex flex-col justify-between p-4"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#65756B]">
+                        <Calendar className="h-3.5 w-3.5 text-[#B87520]" />
+                        {card.dateLabel} (Day +{card.dayIndex})
+                      </span>
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums ${
+                          isUp
+                            ? 'bg-[#EEF7F1] text-[#174D35]'
+                            : 'bg-[#FEF1F0] text-[#DC5B52]'
+                        }`}
+                      >
+                        {isUp ? (
+                          <TrendingUp className="h-3 w-3" />
+                        ) : (
+                          <TrendingDown className="h-3 w-3" />
+                        )}
+                        {isUp ? '+' : ''}
+                        {formatINR(card.deltaFromCurrent)}
+                      </span>
+                    </div>
+                    <div className="mt-3 text-xl font-bold text-[#192C22] tabular-nums">
+                      <AnimatedCounter
+                        value={card.predictedPrice}
+                        format={(n) => formatINR(n)}
+                      />{' '}
+                      <span className="text-xs font-medium text-[#65756B]">
+                        / q
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[11px] text-[#65756B] tabular-nums">
+                      {card.deltaPct >= 0 ? '+' : ''}
+                      {card.deltaPct.toFixed(2)}% vs {mlForecast.as_of}
+                    </p>
+                  </AnimatedCard>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Methodology & Metrics */}
+          <div className="card-surface flex items-start gap-3 border-[#FFE2AD] bg-[#FFF8ED] p-4 text-xs text-[#192C22]/85">
+            <Info className="mt-0.5 h-4.5 w-4.5 shrink-0 text-[#B87520]" />
+            <p className="leading-relaxed">
+              <strong>Historical ML Forecast ({mlForecast.model}):</strong>{' '}
+              Displaying Jan 1–7, 2025 forecast snapshot for {mlForecast.commodity} in{' '}
+              {mlForecast.market} (as of {mlForecast.as_of}). Uses arrival
+              features: {mlForecast.uses_arrivals ? 'Yes (Onion RandomForest)' : 'No'}.
+              {activeMetric &&
+                ` Backtest score (N=${activeMetric.N}): MAE ₹${activeMetric.MAE.toFixed(1)}/q, RMSE ₹${activeMetric.RMSE.toFixed(1)}/q.`}
+            </p>
+          </div>
+        </>
+      )}
     </div>
   );
 };

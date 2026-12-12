@@ -1,14 +1,25 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   ArrowRight,
   Bell,
   Database,
   IndianRupee,
+  RefreshCw,
   Scale,
   TrendingUp,
 } from 'lucide-react';
-import { fetchLiveMandiPrices, fetchMlForecast, toBackendMarket } from '@/services/marketApiService';
+import {
+  fetchLiveMandiPrices,
+  LiveMandiOutcome,
+  normalizeToBackendMarket,
+} from '@/services/marketService';
+import {
+  fetchHistorical,
+  fetchPrediction,
+  HistoricalResponse,
+  MlPredictResponse,
+} from '@/services/predictionService';
 import { MarketPriceComparisonChart } from '@/components/charts/MarketPriceComparisonChart';
 import { PriceTrendChart } from '@/components/charts/PriceTrendChart';
 import { SupplyDemandBarChart } from '@/components/charts/SupplyDemandBarChart';
@@ -33,6 +44,7 @@ import {
   HorizonDays,
   Market,
   NavPageId,
+  PriceSeriesPoint,
 } from '@/types/market';
 import {
   formatIndianNumber,
@@ -65,46 +77,110 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
   onNavigate,
   alerts,
 }) => {
-  const [liveModalPrice, setLiveModalPrice] = useState<number | null>(null);
-  const [liveForecast7d, setLiveForecast7d] = useState<number | null>(null);
+  const [mlForecast, setMlForecast] = useState<MlPredictResponse | null>(null);
+  const [historicalData, setHistoricalData] = useState<HistoricalResponse | null>(null);
+  const [mandiOutcome, setMandiOutcome] = useState<LiveMandiOutcome | null>(null);
+  const [mandiRefreshTick, setMandiRefreshTick] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
-    setLiveModalPrice(null);
-    setLiveForecast7d(null);
+    setMlForecast(null);
+    setHistoricalData(null);
 
-    void fetchMlForecast(commodity, market, 7, 'ARIMA', controller.signal)
+    void fetchPrediction(commodity, market, horizonDays, 'ARIMA', controller.signal)
       .then((res) => {
-        if (res.ok && res.data.predicted_prices.length > 0) {
-          const last = res.data.predicted_prices[res.data.predicted_prices.length - 1];
-          setLiveForecast7d(Math.round(last));
+        if (!controller.signal.aborted && res.ok) {
+          setMlForecast(res.data);
         }
       })
       .catch(() => {});
 
-    void fetchLiveMandiPrices(commodity, controller.signal)
-      .then((res) => {
-        if (!res) return;
-        const target = toBackendMarket(market) ?? market;
-        const match = res.records.find(
-          (r) => r.matched_market === target || r.market.toLowerCase().includes(market.toLowerCase())
-        );
-        if (match) setLiveModalPrice(Math.round(match.modal_price));
+    void fetchHistorical(commodity, market, 14, controller.signal)
+      .then((hist) => {
+        if (!controller.signal.aborted) {
+          setHistoricalData(hist);
+        }
       })
       .catch(() => {});
 
     return () => controller.abort();
-  }, [commodity, market]);
+  }, [commodity, market, horizonDays]);
 
-  const modalPrice = liveModalPrice ?? getModalPrice(commodity, market);
-  const sevenDayPrice = liveForecast7d ?? getPredictedPriceForHorizon(commodity, market, 7);
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetchLiveMandiPrices(commodity, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted && (res.ok || res.reason !== 'canceled')) {
+          setMandiOutcome(res);
+        }
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [commodity, mandiRefreshTick]);
+
+  const matchedMandiRecord = useMemo(() => {
+    if (!mandiOutcome || !mandiOutcome.ok) return null;
+    const norm = normalizeToBackendMarket(market) ?? market;
+    return (
+      mandiOutcome.data.records.find(
+        (r) =>
+          r.matched_market === norm ||
+          r.market.toLowerCase().includes(market.toLowerCase())
+      ) ?? null
+    );
+  }, [mandiOutcome, market]);
+
+  const modalPrice =
+    matchedMandiRecord?.modal_price ??
+    historicalData?.records[historicalData.records.length - 1]?.modal_price ??
+    getModalPrice(commodity, market);
+
+  const sevenDayPrice = mlForecast
+    ? Math.round(
+        mlForecast.predicted_prices[mlForecast.predicted_prices.length - 1] ??
+          modalPrice
+      )
+    : getPredictedPriceForHorizon(commodity, market, 7);
   const sevenDayDelta = sevenDayPrice - modalPrice;
 
   const supplyMetrics = getSupplyDemandMetrics(commodity, market);
   const allMarketSupply = MARKETS.map((m) =>
     getSupplyDemandMetrics(commodity, m)
   );
-  const priceSeries = getPriceSeries(commodity, market, horizonDays);
+
+  const priceSeries = useMemo(() => {
+    if (mlForecast && historicalData && historicalData.records.length > 0) {
+      const pts: PriceSeriesPoint[] = historicalData.records.map((rec, idx) => {
+        const isLast = idx === historicalData.records.length - 1;
+        return {
+          dateLabel: rec.date.slice(5),
+          isoDay: idx + 1,
+          historicalPrice: rec.modal_price,
+          forecastPrice: isLast ? rec.modal_price : null,
+          isBoundary: isLast,
+        };
+      });
+      mlForecast.dates.forEach((dt, idx) => {
+        pts.push({
+          dateLabel: dt.slice(5),
+          isoDay: historicalData.records.length + idx + 1,
+          historicalPrice: null as number | null,
+          forecastPrice: Math.round(mlForecast.predicted_prices[idx] ?? 0),
+          isBoundary: false,
+        });
+      });
+      return pts;
+    }
+    return getPriceSeries(commodity, market, horizonDays);
+  }, [mlForecast, historicalData, commodity, market, horizonDays]);
+
+  const totalRecordCount =
+    historicalData?.dataset_total_records ?? DEMO_RECORDS_COUNT;
+  const activeModeLabel = matchedMandiRecord
+    ? `Government Market Report (${matchedMandiRecord.report_date})`
+    : mlForecast
+      ? `Historical ML Forecast (as of ${mlForecast.as_of})`
+      : 'Demo / Offline Mode';
 
   const histSpark = priceSeries
     .filter((p) => p.historicalPrice !== null)
@@ -142,6 +218,37 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
         onNavigate={onNavigate}
       />
 
+      {/* Active Data Mode + Live Government Market Strip */}
+      <div className="card-surface flex flex-wrap items-center justify-between gap-3 border-[#C6E6D0] bg-white/90 px-4 py-3 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="rounded-full bg-[#174D35] px-2.5 py-0.5 font-semibold text-[#FFE2AD]">
+            {activeModeLabel}
+          </span>
+          {mandiOutcome?.ok && matchedMandiRecord ? (
+            <span className="text-[#192C22]">
+              <strong>{mandiOutcome.data.source}:</strong> {matchedMandiRecord.market} ·{' '}
+              {matchedMandiRecord.variety ?? 'Standard'} ({matchedMandiRecord.grade ?? 'FAQ'}) ·{' '}
+              ₹{Math.round(matchedMandiRecord.modal_price)}/q · Fetched {mandiOutcome.data.fetched_at}
+              {mandiOutcome.data.fallback ? ' (Cached fallback)' : ''}
+            </span>
+          ) : mandiOutcome && !mandiOutcome.ok ? (
+            <span className="text-[#65756B]">
+              Gov Feed: {mandiOutcome.message}
+            </span>
+          ) : (
+            <span className="text-[#65756B]">Checking live AGMARKNET feed...</span>
+          )}
+        </div>
+        <button
+          type="button"
+          onClick={() => setMandiRefreshTick((t) => t + 1)}
+          className="inline-flex items-center gap-1 rounded-full border border-[#192C22]/15 bg-[#F5F8F5] px-3 py-1 font-semibold text-[#174D35] hover:bg-[#EEF7F1]"
+        >
+          <RefreshCw className="h-3 w-3" />
+          Refresh Gov Prices
+        </button>
+      </div>
+
       {/* Four Redesigned KPI Cards */}
       <section
         aria-label="Key market indicators"
@@ -152,11 +259,11 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
           label="Total Market Records"
           value={
             <AnimatedCounter
-              value={DEMO_RECORDS_COUNT}
+              value={totalRecordCount}
               format={(n) => formatIndianNumber(n, 0)}
             />
           }
-          annotation="Illustrative dataset records"
+          annotation={historicalData ? 'clean.csv (2023–2024)' : 'Illustrative dataset records'}
           icon={Database}
           tone="olive"
         />

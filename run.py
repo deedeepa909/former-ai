@@ -1,4 +1,4 @@
-"""Unified local launcher for AgriPulse AI (AI Backend + ML/Mandi Backend + Vite Frontend)."""
+"""Unified local launcher for AgriPulse AI (Single FastAPI Backend on 8000 + Vite Frontend on 5173)."""
 
 from pathlib import Path
 import os
@@ -12,18 +12,12 @@ ROOT = Path(__file__).resolve().parent
 
 def main() -> int:
     npm_cmd = "npm.cmd" if os.name == "nt" else "npm"
-    env_ml = os.environ.copy()
-    env_ml.setdefault("ML_BACKEND_PORT", "8001")
+    port = os.environ.get("PORT", "8000")
 
     procs = [
         subprocess.Popen(
-            [sys.executable, "-m", "uvicorn", "main:app", "--host", "127.0.0.1", "--port", "8000"],
-            cwd=str(ROOT / "frontend" / "backend"),
-        ),
-        subprocess.Popen(
-            [sys.executable, "-m", "uvicorn", "mandi_api:app", "--host", "127.0.0.1", "--port", env_ml["ML_BACKEND_PORT"]],
+            [sys.executable, "-m", "uvicorn", "main:app", "--host", "127.0.0.1", "--port", port],
             cwd=str(ROOT / "backend"),
-            env=env_ml,
         ),
         subprocess.Popen(
             [npm_cmd, "run", "dev", "--", "--port", "5173"],
@@ -32,9 +26,8 @@ def main() -> int:
     ]
 
     print("AgriPulse AI services starting:")
-    print("  - Frontend:      http://localhost:5173")
-    print("  - AI/RAG API:    http://127.0.0.1:8000/docs")
-    print(f"  - ML/Mandi API:  http://127.0.0.1:{env_ml['ML_BACKEND_PORT']}/docs")
+    print("  - Frontend:        http://localhost:5173")
+    print(f"  - Unified Backend: http://127.0.0.1:{port}/docs")
     print("Press Ctrl+C to stop all services.")
 
     try:

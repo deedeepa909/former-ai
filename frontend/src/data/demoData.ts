@@ -1,10 +1,15 @@
 import { Commodity, Market, NavPageId } from '../types/market';
 
-export const MARKETS: readonly Market[] = ['Davanagere', 'Bengaluru', 'Mysuru'];
+export const MARKETS: readonly Market[] = [
+  'Davangere',
+  'Chikkamagalore',
+  'Mysore (Bandipalya)',
+  'Bengaluru',
+];
 export const COMMODITIES: readonly Commodity[] = ['Tomato', 'Onion'];
 
 export const DEFAULT_COMMODITY: Commodity = 'Tomato';
-export const DEFAULT_MARKET: Market = 'Davanagere';
+export const DEFAULT_MARKET: Market = 'Davangere';
 
 export const DEMO_BANNER_TEXT = 'DEMO DATA – Not Live Government Market Data';
 export const DEMO_RECORDS_COUNT = 2450;
@@ -14,27 +19,31 @@ export const SAMPLE_RMSE_RS_PER_Q = 63;
 
 export const MODAL_PRICES: Record<Commodity, Record<Market, number>> = {
   Tomato: {
-    Davanagere: 2450,
+    Davangere: 2450,
+    Chikkamagalore: 2520,
+    'Mysore (Bandipalya)': 2610,
     Bengaluru: 2780,
-    Mysuru: 2610,
   },
   Onion: {
-    Davanagere: 1900,
+    Davangere: 1900,
+    Chikkamagalore: 1980,
+    'Mysore (Bandipalya)': 2120,
     Bengaluru: 2050,
-    Mysuru: 2120,
   },
 };
 
 export const EXPECTED_ARRIVALS_Q: Record<Commodity, Record<Market, number>> = {
   Tomato: {
-    Davanagere: 1200,
+    Davangere: 1200,
+    Chikkamagalore: 950,
+    'Mysore (Bandipalya)': 1000,
     Bengaluru: 860,
-    Mysuru: 1000,
   },
   Onion: {
-    Davanagere: 1250,
+    Davangere: 1250,
+    Chikkamagalore: 980,
+    'Mysore (Bandipalya)': 1050,
     Bengaluru: 910,
-    Mysuru: 1050,
   },
 };
 
@@ -52,11 +61,12 @@ export const FORECAST_OFFSETS: readonly number[] = [
   45, 28, 90, 65, 105, 155, 130,
 ];
 
-/** Symmetric fictional road distances in km indexed by MARKETS order */
+/** Symmetric approximate road distances in km indexed by MARKETS order */
 export const DISTANCE_MATRIX_KM: readonly (readonly number[])[] = [
-  [0, 265, 310],
-  [265, 0, 145],
-  [310, 145, 0],
+  [0, 155, 310, 265],
+  [155, 0, 175, 240],
+  [310, 175, 0, 145],
+  [265, 240, 145, 0],
 ];
 
 export const NAV_ITEMS: readonly {

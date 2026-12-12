@@ -1,5 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Award, Check, Info, MapPin, Truck } from 'lucide-react';
+import { postScenario, ScenarioResponse } from '../services/scenarioService';
+import { ML_SUPPORTED_MARKETS, normalizeToBackendMarket } from '../services/marketService';
+import { getDistanceKm } from '../utils/marketCalculations';
+import { BASE_DEMAND_Q, EXPECTED_ARRIVALS_Q } from '../data/demoData';
 import { SchematicRouteMap } from '../components/illustrations/AgriculturalGraphics';
 import {
   AnimatedCard,
@@ -40,6 +44,52 @@ export const MarketRecommendationPage: React.FC<
   const rateValid =
     rateInput.trim() !== '' && Number.isFinite(parsedRate) && parsedRate >= 0;
 
+  const [scenarioData, setScenarioData] = useState<ScenarioResponse | null>(null);
+
+  useEffect(() => {
+    if (!qtyValid || !rateValid) {
+      setScenarioData(null);
+      return;
+    }
+    const controller = new AbortController();
+    const inputs = Object.fromEntries(
+      ML_SUPPORTED_MARKETS.map((dest) => {
+        const dist = getDistanceKm(originMarket, dest);
+        // Convert ₹/tonne-km to backend's ₹/quintal: (dist * rate_per_tonne_km) / 10
+        const transportPerQ = (dist * parsedRate) / 10;
+        return [
+          dest,
+          {
+            arrivals: EXPECTED_ARRIVALS_Q[commodity][dest],
+            demand: BASE_DEMAND_Q,
+            free_storage: 100,
+            transport: transportPerQ,
+            arrival_change_pct: 0,
+            demand_change_pct: 0,
+          },
+        ];
+      })
+    ) as Record<(typeof ML_SUPPORTED_MARKETS)[number], {
+      arrivals: number;
+      demand: number;
+      free_storage: number;
+      transport: number;
+      arrival_change_pct: number;
+      demand_change_pct: number;
+    }>;
+
+    void postScenario(
+      { commodity, day: 1, quantity: parsedQty, model: 'ARIMA', inputs },
+      controller.signal
+    ).then((res) => {
+      if (!controller.signal.aborted && res.ok) {
+        setScenarioData(res.data);
+      }
+    });
+
+    return () => controller.abort();
+  }, [commodity, originMarket, parsedQty, parsedRate, qtyValid, rateValid]);
+
   const toggleDestination = (m: Market) => {
     setSelectedDestinations((prev) =>
       prev.includes(m) ? prev.filter((item) => item !== m) : [...prev, m]
@@ -48,13 +98,45 @@ export const MarketRecommendationPage: React.FC<
 
   const rows =
     qtyValid && rateValid
-      ? getMarketRecommendations({
-          commodity,
-          origin: originMarket,
-          destinations: selectedDestinations,
-          quantityQuintals: parsedQty,
-          transportRatePerTonneKm: parsedRate,
-        })
+      ? (() => {
+          const localRows = getMarketRecommendations({
+            commodity,
+            origin: originMarket,
+            destinations: selectedDestinations,
+            quantityQuintals: parsedQty,
+            transportRatePerTonneKm: parsedRate,
+          });
+          if (!scenarioData) return localRows;
+          // In ML-connected mode, use backend Jan 2025 forecast prices for supported markets
+          // and exclude unsupported destinations (e.g. Bengaluru) rather than mixing fabricated prices.
+          const originNorm = normalizeToBackendMarket(originMarket);
+          const merged = localRows
+            .filter((r) => normalizeToBackendMarket(r.destination) !== null)
+            .map((r) => {
+              const normDest = normalizeToBackendMarket(r.destination)!;
+              const srv = scenarioData.baseline.find((b) => b.market === normDest);
+              if (!srv) return r;
+              const pricePerQuintal = Math.round(srv.price);
+              const grossRevenue = pricePerQuintal * parsedQty;
+              const transportCost = (r.distanceKm * parsedRate * parsedQty) / 10;
+              const netRevenue = grossRevenue - transportCost;
+              return {
+                ...r,
+                isOrigin: originNorm === normDest,
+                pricePerQuintal,
+                grossRevenue,
+                transportCost,
+                netRevenue,
+              };
+            })
+            .sort((a, b) => b.netRevenue - a.netRevenue || a.distanceKm - b.distanceKm);
+          const topNet = merged[0]?.netRevenue ?? 0;
+          return merged.map((row, idx) => ({
+            ...row,
+            rank: idx + 1,
+            isBest: Math.abs(row.netRevenue - topNet) < 1e-6,
+          }));
+        })()
       : [];
 
   const bestRow = rows[0];

@@ -6,9 +6,9 @@ import {
 } from '@/context/AssistantContext';
 import { COMMODITIES, MARKETS, NAV_ITEMS } from '@/data/demoData';
 import { Commodity, HorizonDays, Market, NavPageId } from '@/types/market';
+import { API_BASE_URL } from './apiClient';
 
-const BACKEND_BASE_URL =
-  import.meta.env.VITE_AI_BACKEND_URL?.trim() || 'http://localhost:8000';
+const BACKEND_BASE_URL = API_BASE_URL;
 
 export interface BackendHealthResponse {
   status: string;

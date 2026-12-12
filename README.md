@@ -13,18 +13,21 @@ AgriPulse AI is a full-stack agricultural market intelligence platform for Karna
 ```text
 .
 ├── frontend/                   # React + Vite + TypeScript dashboard
-│   ├── src/                    # Pages, components, services, hooks, utils
-│   └── backend/                # Isolated Gemini + RAG FastAPI service (port 8000)
-├── backend/                    # ML Forecasting & AGMARKNET FastAPI service (port 8001)
+│   └── src/                    # Pages, components, Axios services, hooks, utils
+├── backend/                    # Unified FastAPI Backend (ML + AGMARKNET + Gemini + RAG, port 8000)
+│   ├── main.py                 # Unified FastAPI entry point + /historical
+│   ├── api.py                  # /health, /predict, /metrics, /tomato-pilot, /scenario + CORS
+│   ├── mandi_api.py            # /market-prices (AGMARKNET via data.gov.in)
+│   ├── ai/                     # Gemini + RAG + deterministic tools (/api/ai/*)
+│   ├── knowledge/              # RAG Markdown knowledge base
 │   ├── ML_MODULE/              # Training, evaluation, precomputed Jan 2025 JSONs, models
 │   ├── ml_delivery/            # Standalone PS02 delivery artifacts
-│   ├── api.py                  # /health, /predict, /metrics, /tomato-pilot, /scenario
-│   └── mandi_api.py            # /market-prices (AGMARKNET via data.gov.in)
-├── run.py                      # Unified launcher for Frontend + AI + ML backends
+│   └── tests/                  # AI & unified integration test suites
+├── run.py                      # Unified launcher for Frontend (5173) + Unified Backend (8000)
 ├── Start_AgriPulse.cmd         # One-click Windows launcher
 ├── .env.example                # Environment variable template (no secrets)
 ├── .gitignore                  # Excludes node_modules, .env, venv, dist, __pycache__
-└── AGRIPULSE_FINAL_AUDIT_REPORT.md
+└── AGRIPULSE_IMPLEMENTATION_REPORT.md
 ```
 
 ## Installation
@@ -91,24 +94,18 @@ Or double-click `Start_AgriPulse.cmd` on Windows.
 
 ### Manual Terminals
 ```bash
-# Terminal 1 — AI & RAG Backend (Port 8000)
-cd frontend/backend && python -m uvicorn main:app --host 127.0.0.1 --port 8000
+# Terminal 1 — Unified Backend (Port 8000)
+cd backend && python -m uvicorn main:app --host 127.0.0.1 --port 8000
 
-# Terminal 2 — ML & AGMARKNET Backend (Port 8001)
-cd backend && python -m uvicorn mandi_api:app --host 127.0.0.1 --port 8001
-
-# Terminal 3 — Frontend (Port 5173)
+# Terminal 2 — Frontend (Port 5173)
 cd frontend && npm run dev -- --port 5173
 ```
 
 ## Testing Instructions
 
 ```bash
-# Backend ML API tests
-cd backend && python test_api.py
-
-# Backend AI/RAG tests
-cd frontend/backend && python -m unittest tests/test_ai_backend.py -v
+# Backend ML, AI & unified integration tests
+cd backend && python test_api.py && python -m unittest tests/test_ai_backend.py tests/test_unified_integration.py -v
 
 # Frontend TypeScript & production build
 cd frontend && npm run typecheck && npm run build

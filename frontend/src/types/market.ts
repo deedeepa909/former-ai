@@ -1,5 +1,10 @@
 export type Commodity = 'Tomato' | 'Onion';
-export type Market = 'Davanagere' | 'Bengaluru' | 'Mysuru';
+export type Market = 'Davangere' | 'Chikkamagalore' | 'Mysore (Bandipalya)' | 'Bengaluru';
+export type DataMode =
+  | 'government'
+  | 'historical_ml'
+  | 'simulation'
+  | 'demo_offline';
 export type NavPageId =
   | 'overview'
   | 'data-management'

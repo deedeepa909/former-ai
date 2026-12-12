@@ -2,7 +2,22 @@
 
 from typing import Any
 
+try:
+    from ML_MODULE.predict import predict_price as _ml_predict_price
+except Exception:
+    _ml_predict_price = None
+
 MARKETS = ["Davanagere", "Bengaluru", "Mysuru"]
+_ML_MARKET_MAP = {
+    "davanagere": "Davangere",
+    "davangere": "Davangere",
+    "chikkamagalore": "Chikkamagalore",
+    "chikkamagaluru": "Chikkamagalore",
+    "chikmagalur": "Chikkamagalore",
+    "mysuru": "Mysore (Bandipalya)",
+    "mysore": "Mysore (Bandipalya)",
+    "mysore (bandipalya)": "Mysore (Bandipalya)",
+}
 COMMODITIES = ["Tomato", "Onion"]
 NAV_PAGES = [
     "overview",
@@ -55,9 +70,41 @@ def getHistoricalPrices(commodity: str, market: str) -> list[dict[str, Any]]:
     ]
 
 
-def getPriceForecast(commodity: str, market: str, horizon_days: int = 7) -> dict[str, Any]:
-    modal = getCurrentMarketPrice(commodity, market)["modal_price_rs_per_q"]
+def getPriceForecast(
+    commodity: str,
+    market: str,
+    horizon_days: int = 7,
+    model: str = "ARIMA",
+) -> dict[str, Any]:
     h = horizon_days if horizon_days in (3, 5, 7) else 7
+    ml_market = _ML_MARKET_MAP.get(market.strip().lower())
+    if _ml_predict_price is not None and ml_market is not None and commodity in ("Tomato", "Onion"):
+        try:
+            res = _ml_predict_price(commodity=commodity, market=ml_market, days=h, model=model)
+            prices = res["predicted_prices"]
+            base = prices[0] if prices else 0.0
+            cards = [
+                {
+                    "date": dt,
+                    "predicted_price_rs_per_q": round(p, 2),
+                    "delta_rs": round(p - base, 2),
+                    "delta_pct": round(((p - base) / base) * 100, 2) if base else 0.0,
+                }
+                for dt, p in zip(res["dates"], prices)
+            ]
+            return {
+                "commodity": commodity,
+                "market": ml_market,
+                "model": model,
+                "as_of": res["as_of"],
+                "horizon_days": h,
+                "forecast_days": cards,
+                "source": "ML_MODULE historical forecast (Jan 1-7, 2025)",
+            }
+        except Exception:
+            pass
+
+    modal = getCurrentMarketPrice(commodity, market)["modal_price_rs_per_q"]
     cards = []
     for i in range(h):
         off = FORECAST_OFFSETS[i]
@@ -77,7 +124,7 @@ def getPriceForecast(commodity: str, market: str, horizon_days: int = 7) -> dict
         "mae_rs_per_q": 48,
         "rmse_rs_per_q": 63,
         "forecast_days": cards,
-        "note": "Fixed sample offsets; no trained ML model running.",
+        "note": "Forecast unavailable for this market in 2023-2024 ML models; showing illustrative demo offsets.",
     }
 
 

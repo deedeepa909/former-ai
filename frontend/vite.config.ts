@@ -20,11 +20,13 @@ export default defineConfig({
         target: 'http://127.0.0.1:8000',
         changeOrigin: true,
       },
-      '/api/ml': {
-        target: 'http://127.0.0.1:8001',
-        changeOrigin: true,
-        rewrite: (p) => p.replace(/^\/api\/ml/, ''),
-      },
+      '/health': { target: 'http://127.0.0.1:8000', changeOrigin: true },
+      '/predict': { target: 'http://127.0.0.1:8000', changeOrigin: true },
+      '/metrics': { target: 'http://127.0.0.1:8000', changeOrigin: true },
+      '/historical': { target: 'http://127.0.0.1:8000', changeOrigin: true },
+      '/tomato-pilot': { target: 'http://127.0.0.1:8000', changeOrigin: true },
+      '/market-prices': { target: 'http://127.0.0.1:8000', changeOrigin: true },
+      '/scenario': { target: 'http://127.0.0.1:8000', changeOrigin: true },
     },
   },
   build: {

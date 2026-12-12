@@ -32,13 +32,14 @@ def build_grounded_prompt(
     commodity = str(dashboard_context.get("commodity", "Tomato"))
     market = str(dashboard_context.get("market", "Davanagere"))
     horizon = int(dashboard_context.get("horizonDays", 7))
+    model = str(dashboard_context.get("model", "ARIMA"))
     sim = dashboard_context.get("simulation", {}) or {}
     arr_pct = float(sim.get("arrivalsDeltaPct", 0))
     dem_pct = float(sim.get("demandDeltaPct", 0))
 
     tool_results = {
         "current_price": getCurrentMarketPrice(commodity, market),
-        "forecast": getPriceForecast(commodity, market, horizon),
+        "forecast": getPriceForecast(commodity, market, horizon, model=model),
         "supply_demand": getSupplyDemand(commodity, market),
         "market_comparison_10q_rs4": compareMarkets(commodity, market, 10.0, 4.0),
         "what_if_simulation": runWhatIfSimulation(commodity, market, arr_pct, dem_pct),
