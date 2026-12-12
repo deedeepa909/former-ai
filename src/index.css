@@ -1,0 +1,130 @@
+@import "@fontsource/inter/400.css";
+@import "@fontsource/inter/500.css";
+@import "@fontsource/inter/600.css";
+@import "@fontsource/inter/700.css";
+@import "@fontsource/poppins/500.css";
+@import "@fontsource/poppins/600.css";
+@import "@fontsource/poppins/700.css";
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --forest: #174D35;
+    --forest-deep: #103D29;
+    --natural-green: #247A4B;
+    --olive-green: #658000;
+    --fresh-green: #63B77A;
+    --warm-cream: #FFF8ED;
+    --golden-cream: #FFE2AD;
+    --harvest-gold: #E9A23B;
+    --harvest-brown: #B87520;
+    --page-bg: #F7F9F5;
+    --card-bg: #FFFFFF;
+    --text-primary: #192C22;
+    --text-secondary: #65756B;
+    --danger: #DC5B52;
+  }
+
+  html,
+  body {
+    background-color: #F7F9F5;
+    color: #192C22;
+    font-family: "Poppins", "Inter", system-ui, -apple-system, sans-serif;
+    overflow-x: clip;
+  }
+
+  button,
+  a,
+  input,
+  select {
+    transition: background-color 180ms ease, color 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+.tabular-nums {
+  font-family: "Inter", "Poppins", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+.card-surface {
+  background-color: #FFFFFF;
+  border: 1px solid rgba(25, 44, 34, 0.07);
+  border-radius: 24px;
+  box-shadow: 0 4px 20px rgba(23, 77, 53, 0.045);
+}
+
+/* Seamless organic CSS gradient mask so there is zero straight boundary */
+.hero-photo-mask-desktop {
+  -webkit-mask-image: radial-gradient(
+    ellipse 95% 110% at 76% 50%,
+    rgba(0, 0, 0, 1) 28%,
+    rgba(0, 0, 0, 0.85) 48%,
+    rgba(0, 0, 0, 0.35) 68%,
+    rgba(0, 0, 0, 0) 90%
+  );
+  mask-image: radial-gradient(
+    ellipse 95% 110% at 76% 50%,
+    rgba(0, 0, 0, 1) 28%,
+    rgba(0, 0, 0, 0.85) 48%,
+    rgba(0, 0, 0, 0.35) 68%,
+    rgba(0, 0, 0, 0) 90%
+  );
+}
+
+.hero-photo-mask-mobile {
+  -webkit-mask-image: linear-gradient(
+    180deg,
+    rgba(0, 0, 0, 0) 0%,
+    rgba(0, 0, 0, 0.72) 28%,
+    rgba(0, 0, 0, 1) 62%
+  );
+  mask-image: linear-gradient(
+    180deg,
+    rgba(0, 0, 0, 0) 0%,
+    rgba(0, 0, 0, 0.72) 28%,
+    rgba(0, 0, 0, 1) 62%
+  );
+}
+
+/* Custom range slider styling */
+input[type="range"].agripulse-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 8px;
+  border-radius: 9999px;
+  background: #E2EBE4;
+  outline: none;
+}
+
+input[type="range"].agripulse-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 9999px;
+  background: #174D35;
+  border: 3px solid #FFF8ED;
+  box-shadow: 0 2px 8px rgba(23, 77, 53, 0.32);
+  cursor: pointer;
+}
+
+input[type="range"].agripulse-slider::-moz-range-thumb {
+  width: 22px;
+  height: 22px;
+  border-radius: 9999px;
+  background: #174D35;
+  border: 3px solid #FFF8ED;
+  box-shadow: 0 2px 8px rgba(23, 77, 53, 0.32);
+  cursor: pointer;
+}
