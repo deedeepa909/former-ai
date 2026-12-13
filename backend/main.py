@@ -4,7 +4,7 @@ import csv
 from pathlib import Path
 from typing import Any
 from dotenv import load_dotenv
-from fastapi import HTTPException
+from fastapi import Depends, HTTPException, Request, Response
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
@@ -14,6 +14,16 @@ load_dotenv(_BACKEND_DIR.parent / ".env")
 
 from mandi_api import app  # noqa: E402  (includes api.py routes, CORS, and /market-prices)
 from ai.routes import router as ai_router  # noqa: E402
+from services.auth_service import (  # noqa: E402
+    SESSION_COOKIE_NAME,
+    AuthError,
+    confirm_password_recovery,
+    get_session_user,
+    login_user,
+    logout_session,
+    register_user,
+    update_user_profile,
+)
 from services.dataset_service import (  # noqa: E402
     clean_and_impute_series,
     delete_dataset,
@@ -169,8 +179,134 @@ class DatasetImportRequest(BaseModel):
     column_mapping: dict[str, str] | None = None
 
 
+def get_optional_user(request: Request) -> dict[str, Any] | None:
+    return get_session_user(request.cookies.get(SESSION_COOKIE_NAME))
+
+
+def require_auth_user(request: Request) -> dict[str, Any]:
+    user = get_optional_user(request)
+    if not user:
+        raise HTTPException(401, "Authentication required. Please log in.")
+    return user
+
+
+class RegisterRequest(BaseModel):
+    full_name: str
+    username: str
+    password: str
+
+
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+    remember_me: bool = False
+
+
+class ResetPasswordRequest(BaseModel):
+    username: str
+    recovery_code: str
+    new_password: str
+
+
+class ProfileUpdateRequest(BaseModel):
+    full_name: str | None = None
+    preferred_language: str | None = None
+    preferred_commodity: str | None = None
+    preferred_market: str | None = None
+
+
+@app.post("/api/auth/register")
+def api_auth_register(req: RegisterRequest, response: Response) -> dict[str, Any]:
+    try:
+        user, token, max_age, recovery_code = register_user(
+            full_name=req.full_name,
+            username=req.username,
+            password=req.password,
+        )
+        response.set_cookie(
+            key=SESSION_COOKIE_NAME,
+            value=token,
+            max_age=max_age,
+            httponly=True,
+            samesite="lax",
+            path="/",
+        )
+        return {"authenticated": True, "user": user, "recovery_code": recovery_code}
+    except AuthError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from None
+
+
+@app.post("/api/auth/login")
+def api_auth_login(req: LoginRequest, request: Request, response: Response) -> dict[str, Any]:
+    client_ip = request.client.host if request.client else "local"
+    try:
+        user, token, max_age = login_user(
+            username=req.username,
+            password=req.password,
+            remember_me=req.remember_me,
+            client_ip=client_ip,
+        )
+        response.set_cookie(
+            key=SESSION_COOKIE_NAME,
+            value=token,
+            max_age=max_age,
+            httponly=True,
+            samesite="lax",
+            path="/",
+        )
+        return {"authenticated": True, "user": user}
+    except AuthError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from None
+
+
+@app.post("/api/auth/logout")
+def api_auth_logout(request: Request, response: Response) -> dict[str, Any]:
+    logout_session(request.cookies.get(SESSION_COOKIE_NAME))
+    response.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
+    return {"authenticated": False, "logged_out": True}
+
+
+@app.get("/api/auth/session")
+def api_auth_session(user: dict[str, Any] | None = Depends(get_optional_user)) -> dict[str, Any]:
+    return {"authenticated": user is not None, "user": user}
+
+
+@app.post("/api/auth/reset-password")
+def api_auth_reset_password(req: ResetPasswordRequest) -> dict[str, Any]:
+    try:
+        return confirm_password_recovery(req.username, req.recovery_code, req.new_password)
+    except AuthError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from None
+
+
+@app.get("/api/auth/profile")
+def api_auth_get_profile(user: dict[str, Any] = Depends(require_auth_user)) -> dict[str, Any]:
+    return {"user": user}
+
+
+@app.put("/api/auth/profile")
+def api_auth_update_profile(
+    req: ProfileUpdateRequest,
+    user: dict[str, Any] = Depends(require_auth_user),
+) -> dict[str, Any]:
+    try:
+        updated = update_user_profile(
+            user_id=user["user_id"],
+            full_name=req.full_name,
+            preferred_market=req.preferred_market,
+            preferred_language=req.preferred_language,
+            preferred_commodity=req.preferred_commodity,
+        )
+        return {"user": updated}
+    except AuthError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from None
+
+
 @app.post("/api/datasets/import")
-def api_import_dataset(req: DatasetImportRequest) -> dict[str, Any]:
+def api_import_dataset(
+    req: DatasetImportRequest,
+    user: dict[str, Any] = Depends(require_auth_user),
+) -> dict[str, Any]:
     try:
         return ingest_csv_text(
             csv_text=req.csv_text,
@@ -178,13 +314,14 @@ def api_import_dataset(req: DatasetImportRequest) -> dict[str, Any]:
             price_unit=req.price_unit,
             arrival_unit=req.arrival_unit,
             column_mapping=req.column_mapping,
+            owner_user_id=user["user_id"],
         )
     except ValueError as e:
         raise HTTPException(422, str(e)) from None
 
 
 @app.get("/api/datasets")
-def api_list_datasets() -> dict[str, Any]:
+def api_list_datasets(user: dict[str, Any] | None = Depends(get_optional_user)) -> dict[str, Any]:
     _, syn_meta = get_synthetic_records(impute=True)
     return {
         "bundled": {
@@ -201,7 +338,7 @@ def api_list_datasets() -> dict[str, Any]:
             "name": f"Reproducible Synthetic Dataset (Seed {syn_meta.get('seed', 42)})",
             **syn_meta,
         },
-        "imported": list_datasets(),
+        "imported": list_datasets(owner_user_id=user["user_id"]) if user else [],
     }
 
 
@@ -249,18 +386,24 @@ def api_holdout_evaluation(dataset_id: str = "synthetic") -> dict[str, Any]:
 
 @app.get("/api/datasets/{dataset_id}/records")
 def api_get_dataset_records(
-    dataset_id: str, commodity: str | None = None, market: str | None = None
+    dataset_id: str,
+    commodity: str | None = None,
+    market: str | None = None,
+    user: dict[str, Any] = Depends(require_auth_user),
 ) -> dict[str, Any]:
-    recs = get_dataset_records(dataset_id, commodity=commodity, market=market)
+    recs = get_dataset_records(dataset_id, commodity=commodity, market=market, owner_user_id=user["user_id"])
     if not recs:
         raise HTTPException(404, "Dataset or matching records not found")
     return {"dataset_id": dataset_id, "count": len(recs), "records": recs}
 
 
 @app.get("/api/datasets/{dataset_id}/export")
-def api_export_dataset(dataset_id: str) -> PlainTextResponse:
+def api_export_dataset(
+    dataset_id: str,
+    user: dict[str, Any] = Depends(require_auth_user),
+) -> PlainTextResponse:
     try:
-        content = export_dataset_csv(dataset_id)
+        content = export_dataset_csv(dataset_id, owner_user_id=user["user_id"])
     except ValueError as e:
         raise HTTPException(404, str(e)) from None
     return PlainTextResponse(
@@ -271,8 +414,11 @@ def api_export_dataset(dataset_id: str) -> PlainTextResponse:
 
 
 @app.delete("/api/datasets/{dataset_id}")
-def api_delete_dataset(dataset_id: str) -> dict[str, Any]:
-    if not delete_dataset(dataset_id):
+def api_delete_dataset(
+    dataset_id: str,
+    user: dict[str, Any] = Depends(require_auth_user),
+) -> dict[str, Any]:
+    if not delete_dataset(dataset_id, owner_user_id=user["user_id"]):
         raise HTTPException(404, "Dataset not found")
     return {"deleted": True, "dataset_id": dataset_id}
 
@@ -284,7 +430,10 @@ def api_forecast_imported(
     market: str,
     days: int = 7,
     model: str = "MA7",
+    user: dict[str, Any] = Depends(require_auth_user),
 ) -> dict[str, Any]:
+    if not get_dataset_records(dataset_id, owner_user_id=user["user_id"]):
+        raise HTTPException(404, "Dataset not found")
     try:
         return forecast_imported_dataset(dataset_id, commodity, market, days, model)
     except ValueError as e:
@@ -376,18 +525,24 @@ class SaveScenarioRequest(BaseModel):
 
 
 @app.post("/api/scenarios/save")
-def api_save_scenario(req: SaveScenarioRequest) -> dict[str, Any]:
-    return save_scenario(req.model_dump())
+def api_save_scenario(
+    req: SaveScenarioRequest,
+    user: dict[str, Any] = Depends(require_auth_user),
+) -> dict[str, Any]:
+    return save_scenario(req.model_dump(), owner_user_id=user["user_id"])
 
 
 @app.get("/api/scenarios")
-def api_list_scenarios() -> dict[str, Any]:
-    return {"scenarios": list_scenarios()}
+def api_list_scenarios(user: dict[str, Any] = Depends(require_auth_user)) -> dict[str, Any]:
+    return {"scenarios": list_scenarios(owner_user_id=user["user_id"])}
 
 
 @app.delete("/api/scenarios/{scenario_id}")
-def api_delete_scenario(scenario_id: str) -> dict[str, Any]:
-    if not delete_scenario(scenario_id):
+def api_delete_scenario(
+    scenario_id: str,
+    user: dict[str, Any] = Depends(require_auth_user),
+) -> dict[str, Any]:
+    if not delete_scenario(scenario_id, owner_user_id=user["user_id"]):
         raise HTTPException(404, "Scenario not found")
     return {"deleted": True, "scenario_id": scenario_id}
 

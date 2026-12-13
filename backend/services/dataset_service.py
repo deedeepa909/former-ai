@@ -112,6 +112,9 @@ def _init_db() -> sqlite3.Connection:
         )
         """
     )
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(datasets)").fetchall()}
+    if "owner_user_id" not in cols:
+        conn.execute("ALTER TABLE datasets ADD COLUMN owner_user_id TEXT")
     conn.commit()
     return conn
 
@@ -172,6 +175,7 @@ def ingest_csv_text(
     price_unit: str = "quintal",
     arrival_unit: str = "quintal",
     column_mapping: dict[str, str] | None = None,
+    owner_user_id: str | None = None,
 ) -> dict[str, Any]:
     # Strip UTF-8 BOM if present
     cleaned_text = csv_text.lstrip("\ufeff").strip()
@@ -345,8 +349,8 @@ def ingest_csv_text(
                 dataset_id, name, created_at, total_rows, accepted_rows,
                 rejected_rows, missing_values, duplicate_rows, unit_conversions,
                 outlier_count, markets_json, commodities_json, earliest_date,
-                latest_date, issues_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                latest_date, issues_json, owner_user_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 dataset_id,
@@ -364,6 +368,7 @@ def ingest_csv_text(
                 earliest_date,
                 latest_date,
                 json.dumps(rejected_reasons[:25]),
+                owner_user_id,
             ),
         )
         conn.executemany(
@@ -413,12 +418,18 @@ def ingest_csv_text(
     }
 
 
-def list_datasets() -> list[dict[str, Any]]:
+def list_datasets(owner_user_id: str | None = None) -> list[dict[str, Any]]:
     conn = _init_db()
     try:
-        rows = conn.execute(
-            "SELECT * FROM datasets ORDER BY created_at DESC"
-        ).fetchall()
+        if owner_user_id is not None:
+            rows = conn.execute(
+                "SELECT * FROM datasets WHERE owner_user_id = ? ORDER BY created_at DESC",
+                (owner_user_id,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM datasets ORDER BY created_at DESC"
+            ).fetchall()
         return [
             {
                 "dataset_id": r["dataset_id"],
@@ -443,10 +454,20 @@ def list_datasets() -> list[dict[str, Any]]:
 
 
 def get_dataset_records(
-    dataset_id: str, commodity: str | None = None, market: str | None = None
+    dataset_id: str,
+    commodity: str | None = None,
+    market: str | None = None,
+    owner_user_id: str | None = None,
 ) -> list[dict[str, Any]]:
     conn = _init_db()
     try:
+        if owner_user_id is not None:
+            own = conn.execute(
+                "SELECT owner_user_id FROM datasets WHERE dataset_id = ?",
+                (dataset_id,),
+            ).fetchone()
+            if not own or own["owner_user_id"] != owner_user_id:
+                return []
         query = "SELECT date, commodity, market, modal_price_inr_per_q, arrivals_q, variety, grade, is_outlier FROM dataset_records WHERE dataset_id = ?"
         params: list[Any] = [dataset_id]
         if commodity:
@@ -462,19 +483,26 @@ def get_dataset_records(
         conn.close()
 
 
-def delete_dataset(dataset_id: str) -> bool:
+def delete_dataset(dataset_id: str, owner_user_id: str | None = None) -> bool:
     conn = _init_db()
     try:
-        cur = conn.execute("DELETE FROM datasets WHERE dataset_id = ?", (dataset_id,))
-        conn.execute("DELETE FROM dataset_records WHERE dataset_id = ?", (dataset_id,))
+        if owner_user_id is not None:
+            cur = conn.execute(
+                "DELETE FROM datasets WHERE dataset_id = ? AND owner_user_id = ?",
+                (dataset_id, owner_user_id),
+            )
+        else:
+            cur = conn.execute("DELETE FROM datasets WHERE dataset_id = ?", (dataset_id,))
+        if cur.rowcount > 0:
+            conn.execute("DELETE FROM dataset_records WHERE dataset_id = ?", (dataset_id,))
         conn.commit()
         return cur.rowcount > 0
     finally:
         conn.close()
 
 
-def export_dataset_csv(dataset_id: str) -> str:
-    records = get_dataset_records(dataset_id)
+def export_dataset_csv(dataset_id: str, owner_user_id: str | None = None) -> str:
+    records = get_dataset_records(dataset_id, owner_user_id=owner_user_id)
     if not records:
         raise ValueError("Dataset not found or empty.")
     buf = io.StringIO()

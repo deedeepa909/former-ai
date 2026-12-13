@@ -7,7 +7,9 @@ import { Header } from '@/components/layout/Header';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { AnimatedPage } from '@/components/motion/MotionPrimitives';
 import { AssistantProvider } from '@/context/AssistantContext';
+import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { LanguageProvider } from '@/i18n/LanguageContext';
+import { AuthPage } from '@/pages/AuthPage';
 import { DEFAULT_COMMODITY, DEFAULT_MARKET } from '@/data/demoData';
 import { DataManagementPage } from '@/pages/DataManagementPage';
 import { MarketRecommendationPage } from '@/pages/MarketRecommendationPage';
@@ -27,11 +29,23 @@ import { getContextualAlerts } from '@/utils/marketCalculations';
 const pages: NavPageId[] = ['overview', 'data-management', 'price-forecasting', 'supply-demand', 'market-recommendation', 'what-if'];
 
 function currentRoute() {
-  return pages.find(page => window.location.hash === '#' + page);
+  const hash = window.location.hash.split('?')[0];
+  return pages.find(page => hash === '#' + page);
+}
+
+function getAuthRoute(): { mode: 'login' | 'register'; next: string } | null {
+  const raw = window.location.hash;
+  const [base, query] = raw.split('?');
+  if (base !== '#login' && base !== '#register') return null;
+  const params = new URLSearchParams(query ?? '');
+  const next = params.get('next') || 'overview';
+  return { mode: base === '#register' ? 'register' : 'login', next };
 }
 
 export function AppContent() {
+  const { isAuthenticated, authLoading } = useAuth();
   const [route, setRoute] = useState(currentRoute);
+  const [authRoute, setAuthRoute] = useState(getAuthRoute);
   const activePage = route ?? 'overview';
   const setActivePage = (page: NavPageId) => { window.location.hash = page; };
   const [commodity, setCommodity] = useState<Commodity>(DEFAULT_COMMODITY);
@@ -52,6 +66,7 @@ export function AppContent() {
   useEffect(() => {
     const update = () => {
       setRoute(currentRoute());
+      setAuthRoute(getAuthRoute());
       setSidebarOpen(false);
       scroller.current?.scrollTo(0, 0);
       window.scrollTo(0, 0);
@@ -70,6 +85,33 @@ export function AppContent() {
     setMarket(m);
     setActivePage('overview');
   };
+
+  const showAuthScreen = authRoute !== null || (route !== undefined && !authLoading && !isAuthenticated);
+  const effectiveAuthMode = authRoute?.mode ?? 'login';
+  const effectiveNext = authRoute?.next ?? route ?? 'overview';
+
+  if (route !== undefined && authLoading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#F5F8F5] text-sm font-semibold text-[#174D35]">
+        Verifying AgriPulse AI session...
+      </div>
+    );
+  }
+
+  if (showAuthScreen) {
+    return (
+      <AuthPage
+        initialMode={effectiveAuthMode}
+        redirectTarget={effectiveNext}
+        onSuccess={(target) => {
+          window.location.hash = target;
+        }}
+        onBackHome={() => {
+          window.location.hash = 'home';
+        }}
+      />
+    );
+  }
 
   return (
     <AssistantProvider
@@ -218,7 +260,9 @@ export function AppContent() {
 export function App() {
   return (
     <LanguageProvider>
-      <AppContent />
+      <AuthProvider>
+        <AppContent />
+      </AuthProvider>
     </LanguageProvider>
   );
 }

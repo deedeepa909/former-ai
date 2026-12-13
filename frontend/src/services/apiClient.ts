@@ -8,6 +8,7 @@ export const API_BASE_URL =
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,
   timeout: 12000,
+  withCredentials: true,
   headers: {
     Accept: 'application/json',
   },

@@ -1,5 +1,6 @@
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from fastapi.testclient import TestClient
 
@@ -8,6 +9,7 @@ sys.path.insert(0, str(BACKEND_DIR))
 
 from data_generator import generate_synthetic_dataset  # noqa: E402
 from main import app  # noqa: E402
+import services.auth_service as auth_service  # noqa: E402
 from services.dataset_service import clean_and_impute_series  # noqa: E402
 from services.forecasting_service import _calc_metrics, evaluate_final_14_day_holdout, generate_forecast  # noqa: E402
 from services.supply_demand_service import analyze_market_balance, load_market_config  # noqa: E402
@@ -17,7 +19,23 @@ from ai.market_tools import getCurrentMarketPrice, getPriceForecast  # noqa: E40
 class PrdComplianceTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
+        cls._tmp_auth = tempfile.TemporaryDirectory()
+        cls._orig_auth_db = auth_service.AUTH_DB_PATH
+        auth_service.AUTH_DB_PATH = Path(cls._tmp_auth.name) / "test_auth.db"
         cls.client = TestClient(app)
+        cls.client.post(
+            "/api/auth/register",
+            json={
+                "full_name": "PRD Test Farmer",
+                "username": "prd_test_farmer",
+                "password": "TestPass123",
+            },
+        )
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        auth_service.AUTH_DB_PATH = cls._orig_auth_db
+        cls._tmp_auth.cleanup()
 
     def test_synthetic_reproducibility_and_seed_divergence(self) -> None:
         r1 = generate_synthetic_dataset(seed=42, write_files=False)

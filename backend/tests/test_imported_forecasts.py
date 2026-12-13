@@ -1,14 +1,33 @@
+import tempfile
 import unittest
 from datetime import date, timedelta
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 from main import app
+import services.auth_service as auth_service
 
 
 class ImportedForecastTests(unittest.TestCase):
     def setUp(self):
+        self._tmp_auth = tempfile.TemporaryDirectory()
+        self._orig_auth_db = auth_service.AUTH_DB_PATH
+        auth_service.AUTH_DB_PATH = Path(self._tmp_auth.name) / "test_auth.db"
         self.client = TestClient(app)
+        self.client.post(
+            "/api/auth/register",
+            json={
+                "full_name": "Imported Test Farmer",
+                "username": "imported_test_farmer",
+                "password": "TestPass123",
+            },
+        )
+        self.addCleanup(self._cleanup_auth)
         self.addCleanup(self.client.close)
+
+    def _cleanup_auth(self):
+        auth_service.AUTH_DB_PATH = self._orig_auth_db
+        self._tmp_auth.cleanup()
 
     def upload(self, prices):
         rows = ["date,commodity,market,modal_price"]

@@ -38,11 +38,14 @@ def _init_db() -> sqlite3.Connection:
         )
         """
     )
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(saved_scenarios)").fetchall()}
+    if "owner_user_id" not in cols:
+        conn.execute("ALTER TABLE saved_scenarios ADD COLUMN owner_user_id TEXT")
     conn.commit()
     return conn
 
 
-def save_scenario(payload: dict[str, Any]) -> dict[str, Any]:
+def save_scenario(payload: dict[str, Any], owner_user_id: str | None = None) -> dict[str, Any]:
     scenario_id = payload.get("scenario_id") or f"scn-{uuid.uuid4().hex[:8]}"
     created_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     conn = _init_db()
@@ -54,8 +57,8 @@ def save_scenario(payload: dict[str, Any]) -> dict[str, Any]:
                 commodity, market, forecast_model, forecast_date,
                 arrival_change_pct, demand_change_pct,
                 storage_settings_json, transport_settings_json,
-                original_values_json, simulated_outputs_json, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                original_values_json, simulated_outputs_json, created_at, owner_user_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 scenario_id,
@@ -74,6 +77,7 @@ def save_scenario(payload: dict[str, Any]) -> dict[str, Any]:
                 json.dumps(payload.get("original_values", {})),
                 json.dumps(payload.get("simulated_outputs", {})),
                 created_at,
+                owner_user_id,
             ),
         )
         conn.commit()
@@ -82,12 +86,18 @@ def save_scenario(payload: dict[str, Any]) -> dict[str, Any]:
     return {**payload, "scenario_id": scenario_id, "created_at": created_at}
 
 
-def list_scenarios() -> list[dict[str, Any]]:
+def list_scenarios(owner_user_id: str | None = None) -> list[dict[str, Any]]:
     conn = _init_db()
     try:
-        rows = conn.execute(
-            "SELECT * FROM saved_scenarios ORDER BY created_at DESC"
-        ).fetchall()
+        if owner_user_id is not None:
+            rows = conn.execute(
+                "SELECT * FROM saved_scenarios WHERE owner_user_id = ? ORDER BY created_at DESC",
+                (owner_user_id,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM saved_scenarios ORDER BY created_at DESC"
+            ).fetchall()
         return [
             {
                 "scenario_id": r["scenario_id"],
@@ -113,10 +123,16 @@ def list_scenarios() -> list[dict[str, Any]]:
         conn.close()
 
 
-def delete_scenario(scenario_id: str) -> bool:
+def delete_scenario(scenario_id: str, owner_user_id: str | None = None) -> bool:
     conn = _init_db()
     try:
-        cur = conn.execute("DELETE FROM saved_scenarios WHERE scenario_id = ?", (scenario_id,))
+        if owner_user_id is not None:
+            cur = conn.execute(
+                "DELETE FROM saved_scenarios WHERE scenario_id = ? AND owner_user_id = ?",
+                (scenario_id, owner_user_id),
+            )
+        else:
+            cur = conn.execute("DELETE FROM saved_scenarios WHERE scenario_id = ?", (scenario_id,))
         conn.commit()
         return cur.rowcount > 0
     finally:

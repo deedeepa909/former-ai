@@ -4,11 +4,14 @@ import {
   AlertTriangle,
   Bell,
   Info,
+  LogOut,
   PanelLeft,
   Search,
   TrendingUp,
+  User,
   X,
 } from 'lucide-react';
+import { useAuth } from '@/context/AuthContext';
 import { AgriPulseLogo } from '@/components/common/BrandAssets';
 import { DemoBadge } from '@/components/common/DemoBadge';
 import { LanguageSelector } from '@/components/common/LanguageSelector';
@@ -54,6 +57,8 @@ export const Header: React.FC<HeaderProps> = ({
 }) => {
   const prefersReduced = useReducedMotion();
   const { t } = useLanguage();
+  const { user, logout } = useAuth();
+  const [profileOpen, setProfileOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -432,6 +437,66 @@ export const Header: React.FC<HeaderProps> = ({
               )}
             </AnimatePresence>
           </div>
+
+          {/* User Profile & Logout */}
+          {user && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setProfileOpen((o) => !o)}
+                aria-expanded={profileOpen}
+                aria-label="User profile menu"
+                className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-full border border-[#192C22]/12 bg-white px-3 text-xs font-semibold text-[#174D35] shadow-2xs hover:bg-[#FFF8ED]"
+              >
+                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#174D35] text-[10px] font-bold text-[#FFE2AD]">
+                  {user.full_name
+                    .split(' ')
+                    .map((p) => p[0])
+                    .join('')
+                    .slice(0, 2)
+                    .toUpperCase()}
+                </span>
+                <span className="hidden max-w-[120px] truncate sm:inline">
+                  {user.full_name}
+                </span>
+              </button>
+
+              {profileOpen && (
+                <div
+                  role="region"
+                  aria-label="User profile details"
+                  className="absolute right-0 top-11 z-40 w-60 rounded-2xl border border-[#192C22]/12 bg-white p-3.5 shadow-xl"
+                >
+                  <div className="flex items-center gap-2.5 border-b border-[#192C22]/8 pb-2.5">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#174D35] text-xs font-bold text-[#FFE2AD]">
+                      <User className="h-4 w-4" />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-bold text-[#192C22]">
+                        {user.full_name}
+                      </div>
+                      <div className="truncate text-[11px] font-semibold text-[#247A4B]">
+                        @{user.username}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProfileOpen(false);
+                      void logout().then(() => {
+                        window.location.hash = 'login';
+                      });
+                    }}
+                    className="mt-3 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-full border border-[#F7C6C2] bg-[#FEF1F0] px-3 py-1.5 text-xs font-semibold text-[#DC5B52] hover:bg-[#F7C6C2]/40"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    Logout
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
 
         </div>
       </div>

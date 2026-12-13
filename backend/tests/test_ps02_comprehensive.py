@@ -1,5 +1,6 @@
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from fastapi.testclient import TestClient
 
@@ -7,13 +8,30 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BACKEND_DIR))
 
 from main import app  # noqa: E402
+import services.auth_service as auth_service  # noqa: E402
 from services.supply_demand_service import analyze_market_balance  # noqa: E402
 
 
 class Ps02ComprehensiveTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
+        cls._tmp_auth = tempfile.TemporaryDirectory()
+        cls._orig_auth_db = auth_service.AUTH_DB_PATH
+        auth_service.AUTH_DB_PATH = Path(cls._tmp_auth.name) / "test_auth.db"
         cls.client = TestClient(app)
+        cls.client.post(
+            "/api/auth/register",
+            json={
+                "full_name": "PS02 Test Farmer",
+                "username": "ps02_test_farmer",
+                "password": "TestPass123",
+            },
+        )
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        auth_service.AUTH_DB_PATH = cls._orig_auth_db
+        cls._tmp_auth.cleanup()
 
     def test_csv_unit_conversions_missing_vs_zero_and_cleanup(self) -> None:
         csv_text = (
