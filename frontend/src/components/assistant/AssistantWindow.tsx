@@ -14,6 +14,9 @@ import { AssistantAvatar } from '@/components/brand/AssistantAvatar';
 import { useAssistantContext } from '@/context/AssistantContext';
 import { useAssistant } from '@/hooks/useAssistant';
 import { Position } from '@/hooks/useDraggable';
+import { useVoiceAssistant } from '@/hooks/useVoiceAssistant';
+import { useLanguage } from '@/i18n/LanguageContext';
+import { SPEECH_LOCALE_MAP } from '@/i18n/types';
 
 interface AssistantWindowProps {
   launcherPosition: Position;
@@ -40,8 +43,18 @@ export const AssistantWindow: React.FC<AssistantWindowProps> = ({
     setIsMinimized,
     language,
     setLanguage,
+    autoStartVoice,
+    setAutoStartVoice,
     clearConversation,
   } = useAssistantContext();
+
+  const { speechLocale: globalSpeechLocale } = useLanguage();
+  const effectiveVoiceLocale =
+    language === 'kn' || language === 'hi' || language === 'en'
+      ? SPEECH_LOCALE_MAP[language]
+      : globalSpeechLocale;
+
+  const voice = useVoiceAssistant(effectiveVoiceLocale);
 
   const {
     messages,
@@ -84,9 +97,10 @@ export const AssistantWindow: React.FC<AssistantWindowProps> = ({
   };
 
   const coords = computeDesktopCoords();
-  const lastAssistantId = [...messages]
+  const lastAssistantMsg = [...messages]
     .reverse()
-    .find((m) => m.role === 'assistant')?.id;
+    .find((m) => m.role === 'assistant');
+  const lastAssistantId = lastAssistantMsg?.id;
 
   return (
     <AnimatePresence>
@@ -173,6 +187,9 @@ export const AssistantWindow: React.FC<AssistantWindowProps> = ({
                     message={msg}
                     isLastAssistant={msg.id === lastAssistantId}
                     onRetry={retryLast}
+                    isSpeaking={voice.isSpeaking && voice.speakingMessageId === msg.id}
+                    onSpeak={voice.speakText}
+                    onStopSpeaking={voice.stopSpeaking}
                   />
                 ))}
                 {isThinking && <ThinkingIndicator />}
@@ -184,6 +201,23 @@ export const AssistantWindow: React.FC<AssistantWindowProps> = ({
             onSend={(t) => void sendMessage(t)}
             onStop={stopGeneration}
             isThinking={isThinking}
+            isListening={voice.isListening}
+            isSpeaking={voice.isSpeaking}
+            interimTranscript={voice.interimTranscript}
+            voiceError={voice.voiceError}
+            speechLocale={effectiveVoiceLocale}
+            hasLastAssistantMessage={Boolean(lastAssistantMsg)}
+            onStartListening={voice.startListening}
+            onStopListening={voice.stopListening}
+            onReadLastAloud={() => {
+              if (lastAssistantMsg) {
+                voice.speakText(lastAssistantMsg.content, lastAssistantMsg.id);
+              }
+            }}
+            onStopSpeaking={voice.stopSpeaking}
+            onClearVoiceError={voice.clearVoiceError}
+            autoStartVoice={autoStartVoice}
+            onConsumeAutoStartVoice={() => setAutoStartVoice(false)}
           />
         </motion.section>
       )}

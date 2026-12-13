@@ -1,0 +1,68 @@
+.ap-toolbar {
+  background:rgba(255,255,255,.97);
+  border-bottom:1px solid #dde8e0;
+  position:relative;
+  z-index:21;
+}
+.ap-tools {
+  display:flex; align-items:center; justify-content:space-between;
+  gap:14px; max-width:1440px; margin:auto; padding:13px 24px;
+}
+.ap-controls,.ap-filters { display:flex;align-items:center;gap:8px }
+.ap-controls {flex:1;justify-content:flex-end}
+.ap-tools :is(input,select,button[aria-expanded]) {box-shadow:none;background:#f5f8f5;border:1px solid #dce7df}
+.ap-filters select {max-width:165px;padding:0 9px;height:38px}
+.ap-search {width:clamp(155px,15vw,225px)}
+#global-search-results {left:auto;width:270px;max-height:60vh;overflow:auto;background:white}
+.ap-main {min-width:0}
+.ap-main .card-surface {box-shadow:0 4px 18px #193e2907;border-radius:20px}
+.ap-main details>summary {cursor:pointer;color:#174d35;font-weight:600;font-size:13px;padding:14px 18px}
+.ap-main details>summary:hover {color:#247a4b}
+.ap-main details[open]>summary {border-bottom:1px solid #e5ede7}
+.ap-main [aria-label="Key market indicators"] .truncate {white-space:normal;overflow-wrap:anywhere}
+.ap-main [aria-label="ML model selector"] {flex-wrap:wrap;border-radius:16px}
+@media(min-width:1024px) {
+  .ap-toolbar {position:sticky;top:0;container-type:inline-size}
+  @container (max-width:1150px) {
+    .ap-tools .hidden.sm\:block {display:none}
+    .ap-tools h1 {font-size:15px}
+    .ap-filters select {max-width:132px}
+    .ap-tools {padding-inline:14px}
+  }
+  @container (max-width:890px) {
+    .ap-tools {flex-wrap:wrap;gap:6px}
+    .ap-controls {flex-basis:100%;justify-content:space-between}
+  }
+}
+@media(max-width:1023px){
+  .ap-tools {display:grid;grid-template-columns:1fr auto;padding:10px 16px;gap:8px}
+  .ap-controls {display:contents}
+  .ap-controls>div:last-child {grid-column:2;grid-row:1}
+  .ap-search {grid-column:1;grid-row:2;width:100%}
+  #global-search-results {left:0;right:auto;max-width:90vw}
+  .ap-filters {grid-column:1/-1;grid-row:3}
+  .ap-filters select {flex:1;min-width:0;max-width:none}
+}
+@media(max-width:639px){
+  .ap-tools {padding-inline:12px}
+  .ap-filters {gap:4px}
+  .ap-filters select {font-size:11px;padding-inline:4px}
+  .ap-filters select:nth-of-type(2) {flex:.65}
+  .ap-main [aria-label="Key market indicators"] .shrink-0 {display:none}
+  .ap-main [aria-label="Key market indicators"] {gap:8px}
+  .ap-main [aria-label="Key market indicators"] .card-surface {padding:13px}
+  .ap-main [aria-label="Key market indicators"] .tabular-nums {font-size:17px}
+}
+
+.ap-scroll {
+  height:calc(100dvh - 98px - env(safe-area-inset-bottom));
+  overflow:auto;
+  scroll-padding-top:86px;
+}
+@media(max-width:639px) {
+  .ap-scroll {height:calc(100dvh - 90px - env(safe-area-inset-bottom));scroll-padding-top:12px}
+  .glass-dock {gap:clamp(2px,1vw,6px);padding-inline:7px}
+}
+@media(min-width:1024px) {
+  .ap-scroll:has(.ap-expanded) {height:100dvh}
+}

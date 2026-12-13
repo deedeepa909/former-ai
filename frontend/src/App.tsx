@@ -1,10 +1,13 @@
-import { useMemo, useState } from 'react';
+import './dashboard.css';
+import { LandingPage } from '@/pages/LandingPage';
+import { useEffect, useMemo, useState, useRef } from 'react';
 import { FloatingAssistant } from '@/components/assistant/FloatingAssistant';
 import { AgriPulseDock } from '@/components/layout/AgriPulseDock';
 import { Header } from '@/components/layout/Header';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { AnimatedPage } from '@/components/motion/MotionPrimitives';
 import { AssistantProvider } from '@/context/AssistantContext';
+import { LanguageProvider } from '@/i18n/LanguageContext';
 import { DEFAULT_COMMODITY, DEFAULT_MARKET } from '@/data/demoData';
 import { DataManagementPage } from '@/pages/DataManagementPage';
 import { MarketRecommendationPage } from '@/pages/MarketRecommendationPage';
@@ -21,14 +24,23 @@ import {
 } from '@/types/market';
 import { getContextualAlerts } from '@/utils/marketCalculations';
 
-export function App() {
-  const [activePage, setActivePage] = useState<NavPageId>('overview');
+const pages: NavPageId[] = ['overview', 'data-management', 'price-forecasting', 'supply-demand', 'market-recommendation', 'what-if'];
+
+function currentRoute() {
+  return pages.find(page => window.location.hash === '#' + page);
+}
+
+export function AppContent() {
+  const [route, setRoute] = useState(currentRoute);
+  const activePage = route ?? 'overview';
+  const setActivePage = (page: NavPageId) => { window.location.hash = page; };
   const [commodity, setCommodity] = useState<Commodity>(DEFAULT_COMMODITY);
   const [market, setMarket] = useState<Market>(DEFAULT_MARKET);
   const [horizonDays, setHorizonDays] = useState<HorizonDays>(7);
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const [simulationArrivalsPct, setSimulationArrivalsPct] = useState(0);
+  const scroller = useRef<HTMLDivElement>(null);
   const [simulationDemandPct, setSimulationDemandPct] = useState(0);
   const [csvPreview, setCsvPreview] = useState<CsvPreviewResult | null>(null);
   const [shareCsvWithAi, setShareCsvWithAi] = useState(false);
@@ -36,6 +48,17 @@ export function App() {
   const [activeDatasetLabel, setActiveDatasetLabel] = useState<string>(
     'Karnataka 2023–2024 Historical Dataset'
   );
+
+  useEffect(() => {
+    const update = () => {
+      setRoute(currentRoute());
+      setSidebarOpen(false);
+      scroller.current?.scrollTo(0, 0);
+      window.scrollTo(0, 0);
+    };
+    window.addEventListener('hashchange', update);
+    return () => window.removeEventListener('hashchange', update);
+  }, []);
 
   const alerts = useMemo(
     () => getContextualAlerts(commodity, market),
@@ -75,6 +98,12 @@ export function App() {
         onSetShareCsvWithAi: setShareCsvWithAi,
       }}
     >
+      {!route ? (
+        <>
+          <LandingPage />
+          <FloatingAssistant />
+        </>
+      ) : (
       <div className="min-h-screen bg-[#F5F8F5] text-[#192C22]">
         <Sidebar
           activePage={activePage}
@@ -84,7 +113,8 @@ export function App() {
         />
 
         <div
-          className={`flex min-h-screen flex-col transition-[padding-left] duration-250 ease-out ${
+          ref={scroller}
+          className={`ap-scroll flex flex-col transition-[padding-left] duration-250 ease-out ${
             sidebarOpen ? 'lg:pl-64' : 'lg:pl-0'
           }`}
         >
@@ -110,7 +140,7 @@ export function App() {
             onSelectSearchMatch={handleSelectSearchMatch}
           />
 
-          <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-5 pb-28 sm:px-6 lg:pb-32">
+          <main className={`ap-main mx-auto w-full max-w-[1440px] flex-1 px-4 py-5 sm:px-6 ${sidebarOpen ? "ap-expanded" : ""}`}>
             <AnimatedPage pageKey={activePage}>
               {activePage === 'overview' && (
                 <OverviewPage
@@ -176,18 +206,20 @@ export function App() {
           </main>
         </div>
 
-        {/* Primary Floating Apple-Style Glass Dock */}
-        <div className={sidebarOpen ? 'lg:hidden' : undefined}>
-          <AgriPulseDock
-            activePage={activePage}
-            onSelectPage={setActivePage}
-          />
-        </div>
-
+          <div className={sidebarOpen ? 'lg:hidden' : undefined}><AgriPulseDock activePage={activePage} onSelectPage={setActivePage} /></div>
         {/* Global Persistent Draggable AI Assistant */}
         <FloatingAssistant />
       </div>
+      )}
     </AssistantProvider>
+  );
+}
+
+export function App() {
+  return (
+    <LanguageProvider>
+      <AppContent />
+    </LanguageProvider>
   );
 }
 

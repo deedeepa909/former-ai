@@ -32,6 +32,9 @@ from services.live_market_service import (  # noqa: E402
     get_live_mandi_board,
 )
 from services.market_history import get_snapshot_history  # noqa: E402
+from services.multimodel_forecast_service import run_multimodel_forecast  # noqa: E402
+from services.redistribution_optimizer import optimize_redistribution  # noqa: E402
+from services.weather_service import analyze_weather_impact  # noqa: E402
 from services.scenario_persistence_service import (  # noqa: E402
     delete_scenario,
     list_scenarios,
@@ -465,6 +468,52 @@ def api_plan_redistribution(req: RedistributionRequest) -> dict[str, Any]:
         rate_per_tonne_km=req.rate_per_tonne_km,
         max_budget_rs=req.max_budget_rs,
     )
+
+
+@app.get("/api/weather/impact")
+def api_weather_impact(
+    commodity: str = "Tomato",
+    market: str = "Davangere",
+    scenario: str = "heavy_rain",
+) -> dict[str, Any]:
+    try:
+        return analyze_weather_impact(commodity=commodity, market=market, scenario=scenario)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+
+
+@app.get("/api/forecast/multimodel")
+def api_multimodel_forecast(
+    commodity: str = "Tomato",
+    market: str = "Davangere",
+    horizon: int = 7,
+) -> dict[str, Any]:
+    if horizon not in (3, 5, 7, 10, 14):
+        raise HTTPException(422, "Horizon must be 3, 5, 7, 10, or 14 days.")
+    try:
+        return run_multimodel_forecast(commodity=commodity, market=market, horizon=horizon)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+
+
+class RedistributionOptimizeRequest(BaseModel):
+    commodity: str = "Tomato"
+    source_market: str = "Davangere"
+    available_quantity_q: float = Field(default=20.0, gt=0)
+    transport_budget_inr: float = Field(default=3000.0, ge=0)
+
+
+@app.post("/api/redistribution/optimize")
+def api_optimize_redistribution(req: RedistributionOptimizeRequest) -> dict[str, Any]:
+    try:
+        return optimize_redistribution(
+            commodity=req.commodity,
+            source_market=req.source_market,
+            available_quantity_q=req.available_quantity_q,
+            transport_budget_inr=req.transport_budget_inr,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
 
 
 app.include_router(ai_router)

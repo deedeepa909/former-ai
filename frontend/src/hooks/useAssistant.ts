@@ -114,6 +114,7 @@ export function useAssistant() {
 
       const controller = new AbortController();
       abortControllerRef.current = controller;
+      const timeoutId = window.setTimeout(() => controller.abort(), 15000);
 
       // Apply safe client-side navigation intents if explicitly requested
       const localNavActions = parseSafeNavigationIntent(text);
@@ -186,6 +187,7 @@ export function useAssistant() {
           },
           controller.signal
         );
+        window.clearTimeout(timeoutId);
 
         if (localExecuted.length > 0) {
           setMessages((prev) =>
@@ -203,6 +205,7 @@ export function useAssistant() {
           );
         }
       } catch (err) {
+        window.clearTimeout(timeoutId);
         if ((err as Error).name === 'AbortError') {
           setMessages((prev) =>
             prev.map((m) =>

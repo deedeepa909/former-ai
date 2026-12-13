@@ -11,10 +11,10 @@ import {
 } from 'lucide-react';
 import { AgriPulseLogo } from '@/components/common/BrandAssets';
 import { DemoBadge } from '@/components/common/DemoBadge';
-import { COMMODITIES, MARKETS, NAV_ITEMS } from '@/data/demoData';
+import { LanguageSelector } from '@/components/common/LanguageSelector';
+import { useLanguage } from '@/i18n/LanguageContext';
+import { COMMODITIES, MARKETS } from '@/data/demoData';
 import { AlertItem, Commodity, Market, NavPageId } from '@/types/market';
-import { formatINR } from '@/utils/formatters';
-import { getModalPrice } from '@/utils/marketCalculations';
 
 interface HeaderProps {
   activePage: NavPageId;
@@ -34,7 +34,7 @@ interface HeaderProps {
 interface SearchEntry {
   commodity: Commodity;
   market: Market;
-  price: number;
+
   searchBlob: string;
 }
 
@@ -53,6 +53,7 @@ export const Header: React.FC<HeaderProps> = ({
   onSelectSearchMatch,
 }) => {
   const prefersReduced = useReducedMotion();
+  const { t } = useLanguage();
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -62,19 +63,26 @@ export const Header: React.FC<HeaderProps> = ({
   const searchContainerRef = useRef<HTMLDivElement>(null);
   const alertsContainerRef = useRef<HTMLDivElement>(null);
 
-  const pageTitle =
-    NAV_ITEMS.find((item) => item.id === activePage)?.label ?? 'Overview';
+  const navKeyMap: Record<NavPageId, string> = {
+    overview: 'nav.overview',
+    'data-management': 'nav.dataManagement',
+    'price-forecasting': 'nav.priceForecasting',
+    'supply-demand': 'nav.supplyDemand',
+    'market-recommendation': 'nav.marketRecommendation',
+    'what-if': 'nav.whatIf',
+  };
+  const pageTitle = t(navKeyMap[activePage] ?? 'nav.overview');
 
   const allEntries: SearchEntry[] = useMemo(() => {
     const entries: SearchEntry[] = [];
     for (const c of COMMODITIES) {
       for (const m of MARKETS) {
-        const price = getModalPrice(c, m);
+
         entries.push({
           commodity: c,
           market: m,
-          price,
-          searchBlob: `${c} ${m} ${price} ₹${price} ${price.toLocaleString('en-IN')}`.toLowerCase(),
+
+          searchBlob: `${c} ${m}`.toLowerCase(),
         });
       }
     }
@@ -158,15 +166,15 @@ export const Header: React.FC<HeaderProps> = ({
   };
 
   return (
-    <header className="glass-light sticky top-0 z-20 border-b border-[#192C22]/8">
-      <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+    <header className="ap-toolbar">
+      <div className="ap-tools">
         <div className="flex min-w-0 items-center gap-3">
           <button
             type="button"
             onClick={onToggleSidebar}
             aria-label={sidebarOpen ? 'Hide sidebar navigation' : 'Show sidebar navigation'}
             aria-expanded={sidebarOpen}
-            title={sidebarOpen ? 'Switch to floating dock' : 'Open full sidebar'}
+            title={sidebarOpen ? 'Close sidebar' : 'Open full sidebar'}
             className="glass-warm flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full text-[#174D35] hover:bg-white focus-visible:outline-2 focus-visible:outline-[#174D35]"
           >
             <PanelLeft className="h-4.5 w-4.5" />
@@ -174,7 +182,7 @@ export const Header: React.FC<HeaderProps> = ({
 
           {!sidebarOpen && (
             <div className="hidden sm:block">
-              <AgriPulseLogo />
+              <a href="#home" aria-label="Back to AgriPulse home"><AgriPulseLogo /></a>
             </div>
           )}
 
@@ -183,23 +191,19 @@ export const Header: React.FC<HeaderProps> = ({
               <h1 className="truncate text-base font-bold text-[#192C22] sm:text-lg">
                 {pageTitle}
               </h1>
-              <DemoBadge
-                datasetId={datasetId}
-                importedDatasetLabel={importedDatasetLabel}
-                className="hidden md:inline-flex"
-              />
+
             </div>
           </div>
         </div>
 
-        <div className="flex flex-1 flex-wrap items-center justify-end gap-2 sm:gap-2.5">
+        <div className="ap-controls">
           {/* Global Search */}
           <div
             ref={searchContainerRef}
-            className="relative w-full min-w-[180px] sm:w-56 md:w-64"
+            className="ap-search relative"
           >
             <label htmlFor="global-market-search" className="sr-only">
-              Search crop, market or modal price
+              Search crops and markets
             </label>
             <Search
               className="pointer-events-none absolute left-3 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-[#65756B]"
@@ -215,7 +219,7 @@ export const Header: React.FC<HeaderProps> = ({
                 setSearchOpen(true);
               }}
               onKeyDown={handleSearchKeyDown}
-              placeholder="Search crop, market, ₹..."
+              placeholder={t('header.searchPlaceholder')}
               aria-expanded={searchOpen}
               aria-autocomplete="list"
               aria-controls="global-search-results"
@@ -260,9 +264,7 @@ export const Header: React.FC<HeaderProps> = ({
                                 <span className="text-[#65756B]">in</span>{' '}
                                 {entry.market}
                               </span>
-                              <span className="font-semibold text-[#174D35] tabular-nums">
-                                {formatINR(entry.price)}/q
-                              </span>
+
                             </button>
                           </li>
                         );
@@ -275,7 +277,7 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
 
           {/* Dataset, Commodity & Market Selectors */}
-          <div className="flex items-center gap-1.5">
+          <div className="ap-filters">
             <label htmlFor="header-dataset" className="sr-only">
               Select dataset
             </label>
@@ -294,8 +296,8 @@ export const Header: React.FC<HeaderProps> = ({
               }}
               className="glass-light h-10 cursor-pointer rounded-full px-3 text-xs font-semibold text-[#174D35] focus:border-[#174D35] focus:outline-none"
             >
-              <option value="bundled">Historical (2023–2024)</option>
-              <option value="synthetic">Synthetic (Seed 42)</option>
+              <option value="bundled">History · 2023–24</option>
+              <option value="synthetic">Synthetic data</option>
               {datasetId !== 'bundled' && datasetId !== 'synthetic' && (
                 <option value={datasetId}>{importedDatasetLabel ?? datasetId}</option>
               )}
@@ -334,6 +336,15 @@ export const Header: React.FC<HeaderProps> = ({
             </select>
           </div>
 
+          {/* Language Selector & Status Badges */}
+          <DemoBadge
+            compact
+            datasetId={datasetId}
+            importedDatasetLabel={importedDatasetLabel}
+            className="hidden xl:inline-flex"
+          />
+          <LanguageSelector compact />
+
           {/* Notifications */}
           <div ref={alertsContainerRef} className="relative">
             <button
@@ -364,7 +375,7 @@ export const Header: React.FC<HeaderProps> = ({
                 >
                   <div className="mb-2 flex items-center justify-between px-1">
                     <span className="text-xs font-bold text-[#192C22]">
-                      Contextual Market Alerts
+                      Sample market alerts
                     </span>
                     <button
                       type="button"
@@ -422,24 +433,7 @@ export const Header: React.FC<HeaderProps> = ({
             </AnimatePresence>
           </div>
 
-          {/* Initials Avatar */}
-          <div
-            className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#174D35] to-[#103D29] text-xs font-bold text-[#FFE2AD] shadow-xs sm:flex"
-            title="AgriPulse AI Workspace"
-            aria-label="User profile initials AP"
-          >
-            AP
-          </div>
         </div>
-      </div>
-
-      {/* Mobile Data Source Banner */}
-      <div className="flex justify-center border-t border-[#192C22]/6 bg-[#FFF8ED]/75 px-3 py-1 md:hidden">
-        <DemoBadge
-          compact
-          datasetId={datasetId}
-          importedDatasetLabel={importedDatasetLabel}
-        />
       </div>
     </header>
   );

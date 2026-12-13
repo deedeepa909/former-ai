@@ -45,7 +45,8 @@ class MarketCache:
             try:
                 fetched_at, payload = fetcher()
                 with self._lock:
-                    self._entries[key] = (time.monotonic(), fetched_at, payload)
+                    if not (isinstance(payload, list) and len(payload) == 0):
+                        self._entries[key] = (time.monotonic(), fetched_at, payload)
                 return payload, fetched_at, False
             except Exception:
                 with self._lock:

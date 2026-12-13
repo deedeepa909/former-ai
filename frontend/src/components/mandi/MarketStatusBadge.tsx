@@ -1,5 +1,6 @@
 import React from 'react';
 import { BoardConnectionStatus } from '@/hooks/useLiveMarketPrices';
+import { useLanguage } from '@/i18n/LanguageContext';
 
 interface MarketStatusBadgeProps {
   status: BoardConnectionStatus;
@@ -10,6 +11,7 @@ export const MarketStatusBadge: React.FC<MarketStatusBadgeProps> = ({
   status,
   message,
 }) => {
+  const { t } = useLanguage();
   const styles: Record<
     BoardConnectionStatus,
     { bg: string; dot: string; text: string; label: string; pulse?: boolean }
@@ -18,33 +20,39 @@ export const MarketStatusBadge: React.FC<MarketStatusBadgeProps> = ({
       bg: 'bg-[#FFF8ED] border-[#FFE2AD]',
       dot: 'bg-[#F4A340]',
       text: 'text-[#B87520]',
-      label: 'Connecting...',
+      label: t('header.connectingAgmarknet'),
       pulse: true,
     },
     connected: {
       bg: 'bg-[#EEF7F1] border-[#C6E6D0]',
       dot: 'bg-[#247A4B]',
       text: 'text-[#174D35]',
-      label: 'AGMARKNET Connected',
+      label: t('header.agmarknetConnected'),
       pulse: true,
     },
     cached: {
       bg: 'bg-[#FFF8ED] border-[#FFE2AD]',
       dot: 'bg-[#F4A340]',
       text: 'text-[#B87520]',
-      label: 'Cached Market Data',
+      label: t('header.cachedMarketData'),
     },
     historical: {
       bg: 'bg-[#FFF8ED] border-[#F4A340]/45',
       dot: 'bg-[#658000]',
       text: 'text-[#658000]',
-      label: 'Historical (Not Live)',
+      label: t('header.historicalNotLive'),
+    },
+    no_reports: {
+      bg: 'bg-[#FFF8ED] border-[#FFE2AD]',
+      dot: 'bg-[#B87520]',
+      text: 'text-[#B87520]',
+      label: 'No Reports',
     },
     offline: {
       bg: 'bg-[#FEF1F0] border-[#F7C6C2]',
       dot: 'bg-[#DC5B52]',
       text: 'text-[#DC5B52]',
-      label: 'Government Feed Unavailable',
+      label: t('header.govFeedUnavailable'),
     },
     unconfigured: {
       bg: 'bg-[#FEF1F0] border-[#F7C6C2]',
@@ -56,7 +64,7 @@ export const MarketStatusBadge: React.FC<MarketStatusBadgeProps> = ({
       bg: 'bg-[#FEF1F0] border-[#F7C6C2]',
       dot: 'bg-[#DC5B52]',
       text: 'text-[#DC5B52]',
-      label: 'Government Feed Unavailable',
+      label: t('header.govFeedUnavailable'),
     },
   };
 

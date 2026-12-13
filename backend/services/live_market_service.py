@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import os
 import re
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -75,6 +76,48 @@ CATEGORY_MAP: dict[str, str] = {
 }
 
 _CACHE = MarketCache(fresh_ttl_sec=900.0, stale_ttl_sec=86400.0)
+_BG_LOCK = threading.Lock()
+_BG_IN_FLIGHT: set[str] = set()
+_BG_LAST_ATTEMPT: dict[str, float] = {}
+
+
+def _trigger_bg_refresh(
+    cache_key: str,
+    api_key: str,
+    state: str,
+    commodity: str | None = None,
+    district: str | None = None,
+    market: str | None = None,
+    force_refresh: bool = False,
+) -> bool:
+    now = time.monotonic()
+    with _BG_LOCK:
+        if cache_key in _BG_IN_FLIGHT:
+            return False
+        last = _BG_LAST_ATTEMPT.get(cache_key, 0.0)
+        if not force_refresh and (now - last) < 60.0:
+            return False
+        _BG_IN_FLIGHT.add(cache_key)
+        _BG_LAST_ATTEMPT[cache_key] = now
+
+    def _worker() -> None:
+        try:
+            _CACHE.get_or_fetch(
+                cache_key,
+                lambda: _fetch_upstream_pages(
+                    api_key, state=state, commodity=commodity, district=district, market=market
+                ),
+                force_refresh=True,
+            )
+        except Exception:
+            pass
+        finally:
+            with _BG_LOCK:
+                _BG_IN_FLIGHT.discard(cache_key)
+
+    t = threading.Thread(target=_worker, daemon=True)
+    t.start()
+    return True
 
 
 class LiveFeedError(Exception):
@@ -135,7 +178,7 @@ def _fetch_upstream_pages(
 ) -> tuple[str, list[dict[str, Any]]]:
     rows: list[dict[str, Any]] = []
     offset = 0
-    max_pages = 5
+    max_pages = 2
 
     for _ in range(max_pages):
         params: dict[str, Any] = {
@@ -154,16 +197,16 @@ def _fetch_upstream_pages(
 
         last_exc: Exception | None = None
         resp: httpx.Response | None = None
-        for attempt in range(3):
+        for attempt in range(2):
             try:
                 resp = httpx.get(
                     RESOURCE_URL,
                     params=params,
                     headers=DEFAULT_HEADERS,
-                    timeout=60.0,
+                    timeout=12.0,
                 )
-                if resp.status_code in (429, 500, 502, 503, 504) and attempt < 2:
-                    time.sleep(0.8 * (2 ** attempt))
+                if resp.status_code in (429, 500, 502, 503, 504) and attempt < 1:
+                    time.sleep(0.5)
                     continue
                 resp.raise_for_status()
                 break
@@ -171,8 +214,8 @@ def _fetch_upstream_pages(
                 last_exc = exc
                 if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (401, 403, 400, 404):
                     raise LiveFeedError(f"Upstream HTTP {exc.response.status_code}: authentication or request error", 502) from None
-                if attempt < 2:
-                    time.sleep(0.8 * (2 ** attempt))
+                if attempt < 1:
+                    time.sleep(0.5)
                     continue
                 raise LiveFeedError(f"Upstream AGMARKNET error: {type(exc).__name__}", 502) from None
 
@@ -339,6 +382,7 @@ def get_live_mandi_board(
     offset: int = 0,
     force_refresh: bool = False,
     mode: str = "live",
+    allow_network: bool = True,
 ) -> dict[str, Any]:
     if mode == "historical":
         return get_historical_board_fallback(
@@ -350,7 +394,7 @@ def get_live_mandi_board(
 
     api_key = os.getenv("DATA_GOV_API_KEY", "").strip()
     if not api_key:
-        cached_rows, cached_at = get_latest_cached_snapshots(state=state, limit=limit)
+        cached_rows, cached_at = get_latest_cached_snapshots(state=state, limit=max(limit, 500))
         if cached_rows:
             return {
                 "source": "Cached AGMARKNET Reports (SQLite)",
@@ -359,6 +403,7 @@ def get_live_mandi_board(
                 "connection_status": "cached",
                 "cached": True,
                 "is_live": False,
+                "refresh_in_progress": False,
                 "fetched_at": cached_at or "",
                 "latest_report_date": max((r["report_date"] for r in cached_rows), default=None),
                 "total_records": len(cached_rows),
@@ -369,18 +414,37 @@ def get_live_mandi_board(
         raise LiveFeedError("Government market feed is not configured.", status_code=503)
 
     cache_key = f"{state.lower()}|{commodity or ''}|{district or ''}|{market or ''}"
-    try:
-        records, fetched_at, is_cached = _CACHE.get_or_fetch(
-            cache_key,
-            lambda: _fetch_upstream_pages(api_key, state=state, commodity=commodity, district=district, market=market),
-            force_refresh=force_refresh,
-        )
-    except LiveFeedError:
-        cached_rows, cached_at = get_latest_cached_snapshots(state=state, limit=limit)
-        if cached_rows:
-            records, fetched_at, is_cached = cached_rows, (cached_at or ""), True
-        else:
-            raise
+    records: list[dict[str, Any]] = []
+    fetched_at = ""
+    is_cached = False
+    refresh_in_progress = False
+
+    # 1. Serve fresh in-memory cache immediately if available (unless force_refresh)
+    mem_entry = _CACHE._entries.get(cache_key)
+    if mem_entry and not force_refresh and (time.monotonic() - mem_entry[0]) < _CACHE.fresh_ttl_sec and mem_entry[2]:
+        records, fetched_at, is_cached = mem_entry[2], mem_entry[1], False
+    else:
+        # 2. Check SQLite immediately so dashboard & chatbot NEVER block on slow AGMARKNET
+        sql_rows, sql_at = get_latest_cached_snapshots(state=state, limit=max(limit, 500))
+        if sql_rows:
+            records, fetched_at, is_cached = sql_rows, (sql_at or ""), True
+            if allow_network:
+                refresh_in_progress = _trigger_bg_refresh(
+                    cache_key,
+                    api_key,
+                    state=state,
+                    commodity=commodity,
+                    district=district,
+                    market=market,
+                    force_refresh=force_refresh,
+                )
+        elif allow_network:
+            # 3. Only hit upstream synchronously when BOTH memory and SQLite are empty
+            records, fetched_at, is_cached = _CACHE.get_or_fetch(
+                cache_key,
+                lambda: _fetch_upstream_pages(api_key, state=state, commodity=commodity, district=district, market=market),
+                force_refresh=force_refresh,
+            )
 
     filtered = records
     if district:
@@ -399,12 +463,24 @@ def get_live_mandi_board(
     sliced = filtered[offset : offset + limit]
     latest_report_date = max((r["report_date"] for r in filtered), default=None)
 
+    if total_available == 0:
+        conn_status = "no_reports"
+        src = "AGMARKNET via data.gov.in"
+    elif is_cached:
+        conn_status = "cached"
+        src = "Cached AGMARKNET Reports (SQLite)"
+    else:
+        conn_status = "connected"
+        src = "AGMARKNET via data.gov.in"
+
     return {
-        "source": "AGMARKNET via data.gov.in",
+        "source": src,
         "resource_id": "9ef84268-d588-465a-a308-a864a43d0070",
         "state": state,
-        "connection_status": "cached" if is_cached else "connected",
+        "connection_status": conn_status,
         "cached": is_cached,
+        "is_live": conn_status == "connected",
+        "refresh_in_progress": refresh_in_progress,
         "fetched_at": fetched_at,
         "latest_report_date": latest_report_date,
         "total_records": total_available,

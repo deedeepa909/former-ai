@@ -11,6 +11,7 @@ import {
 import { Dock, DockIcon, DockItem, DockLabel } from '@/components/ui/dock';
 import { cn } from '@/lib/utils';
 import { NavPageId } from '@/types/market';
+import { useLanguage } from '@/i18n/LanguageContext';
 
 interface AgriPulseDockProps {
   activePage: NavPageId;
@@ -73,6 +74,15 @@ export const AgriPulseDock: React.FC<AgriPulseDockProps> = ({
   onSelectPage,
 }) => {
   const prefersReduced = useReducedMotion();
+  const { t } = useLanguage();
+  const navKeyMap: Record<NavPageId, string> = {
+    overview: 'nav.overview',
+    'data-management': 'nav.dataManagement',
+    'price-forecasting': 'nav.priceForecasting',
+    'supply-demand': 'nav.supplyDemand',
+    'market-recommendation': 'nav.marketRecommendation',
+    'what-if': 'nav.whatIf',
+  };
 
   return (
     <div
@@ -94,11 +104,11 @@ export const AgriPulseDock: React.FC<AgriPulseDockProps> = ({
               <DockItem
                 key={item.id}
                 isActive={isActive}
-                ariaLabel={item.label}
+                ariaLabel={t(navKeyMap[item.id] ?? 'nav.overview')}
                 tooltipAlignment={tooltipAlignment}
                 onClick={() => onSelectPage(item.id)}
               >
-                <DockLabel>{item.label}</DockLabel>
+                <DockLabel>{t(navKeyMap[item.id] ?? 'nav.overview')}</DockLabel>
                 <DockIcon
                   className={cn(
                     'relative border transition-colors',

@@ -1,14 +1,18 @@
 import React, { useState } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
-import { Check, Copy, Navigation, RotateCcw } from 'lucide-react';
+import { Check, Copy, Navigation, RotateCcw, Volume2, VolumeX } from 'lucide-react';
 import { SourceCitation } from '@/components/assistant/SourceCitation';
 import { AssistantAvatar } from '@/components/brand/AssistantAvatar';
 import { ChatMessageItem } from '@/context/AssistantContext';
+import { useLanguage } from '@/i18n/LanguageContext';
 
 interface ChatMessageProps {
   message: ChatMessageItem;
   isLastAssistant: boolean;
   onRetry?: () => void;
+  isSpeaking?: boolean;
+  onSpeak?: (text: string, id: string) => void;
+  onStopSpeaking?: () => void;
 }
 
 function renderInlineFormatting(text: string): React.ReactNode[] {
@@ -134,9 +138,13 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
   message,
   isLastAssistant,
   onRetry,
+  isSpeaking = false,
+  onSpeak,
+  onStopSpeaking,
 }) => {
   const prefersReduced = useReducedMotion();
   const [copied, setCopied] = useState(false);
+  const { t } = useLanguage();
 
   const isUser = message.role === 'user';
 
@@ -200,22 +208,46 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
 
         <div className="mt-2.5 flex items-center justify-between border-t border-[#192C22]/6 pt-2 text-[10px] text-[#65756B]">
           <span>{message.createdAt}</span>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
+            {onSpeak && (
+              <button
+                type="button"
+                onClick={() => (isSpeaking ? onStopSpeaking?.() : onSpeak(message.content, message.id))}
+                aria-label={isSpeaking ? t('chat.stopSpeaking') : t('chat.readAloud')}
+                className={`inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 ${
+                  isSpeaking
+                    ? 'bg-[#EEF7F1] font-semibold text-[#174D35]'
+                    : 'hover:bg-[#F5F8F5] hover:text-[#192C22]'
+                }`}
+              >
+                {isSpeaking ? (
+                  <>
+                    <VolumeX className="h-3 w-3 text-[#DC5B52]" />
+                    <span>{t('chat.stopSpeaking')}</span>
+                  </>
+                ) : (
+                  <>
+                    <Volume2 className="h-3 w-3" />
+                    <span>{t('chat.readAloud')}</span>
+                  </>
+                )}
+              </button>
+            )}
             <button
               type="button"
               onClick={handleCopy}
-              aria-label="Copy response"
+              aria-label={t('chat.copy')}
               className="inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 hover:bg-[#F5F8F5] hover:text-[#192C22]"
             >
               {copied ? (
                 <>
                   <Check className="h-3 w-3 text-[#247A4B]" />
-                  <span>Copied</span>
+                  <span>{t('chat.copied')}</span>
                 </>
               ) : (
                 <>
                   <Copy className="h-3 w-3" />
-                  <span>Copy</span>
+                  <span>{t('chat.copy')}</span>
                 </>
               )}
             </button>
@@ -223,11 +255,11 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
               <button
                 type="button"
                 onClick={onRetry}
-                aria-label="Retry response"
+                aria-label={t('chat.retry')}
                 className="inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 hover:bg-[#F5F8F5] hover:text-[#192C22]"
               >
                 <RotateCcw className="h-3 w-3" />
-                <span>Retry</span>
+                <span>{t('chat.retry')}</span>
               </button>
             )}
           </div>

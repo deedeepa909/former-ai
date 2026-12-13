@@ -62,6 +62,7 @@ export const MarketRecommendationPage: React.FC<
       setScenarioData(null);
       return;
     }
+    setScenarioData(null);
     const controller = new AbortController();
     const inputs = Object.fromEntries(
       ML_SUPPORTED_MARKETS.map((dest) => {
@@ -159,12 +160,17 @@ export const MarketRecommendationPage: React.FC<
             }
             return r;
           });
-          if (!scenarioData) return localRows;
+          if (!scenarioData) {
+            localRows.sort((a,b) => b.netRevenue - a.netRevenue || a.distanceKm - b.distanceKm);
+            return localRows.map((r,i) => ({
+              ...r, rank: i+1, isBest: Math.abs(r.netRevenue-localRows[0].netRevenue)<1e-6,
+            }));
+          }
           // In ML-connected mode, use backend Jan 2025 forecast prices for supported markets
           // and exclude unsupported destinations (e.g. Bengaluru) rather than mixing fabricated prices.
           const originNorm = normalizeToBackendMarket(originMarket);
           const merged = localRows
-            .filter((r) => normalizeToBackendMarket(r.destination) !== null)
+            .filter(r => scenarioData.baseline.some(b => b.market === normalizeToBackendMarket(r.destination)))
             .map((r) => {
               const normDest = normalizeToBackendMarket(r.destination)!;
               const srv = scenarioData.baseline.find((b) => b.market === normDest);
@@ -214,12 +220,10 @@ export const MarketRecommendationPage: React.FC<
         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#192C22]/8 pb-4">
           <div>
             <h2 className="text-base font-bold text-[#192C22] sm:text-lg">
-              Net Revenue Market Ranking — {commodity}
+              Where to sell {commodity.toLowerCase()}
             </h2>
             <p className="mt-0.5 text-xs text-[#65756B]">
-              Origin market:{' '}
-              <strong className="text-[#192C22]">{originMarket}</strong>{' '}
-              (controlled by header selector) · 1 tonne = 10 quintals
+              {scenarioData?.baseline[0] ? `ARIMA forecast for ${scenarioData.baseline[0].date} · Supported destinations only` : 'Illustrative prices · Estimates after transport'}
             </p>
           </div>
           <div className="inline-flex items-center gap-1.5 rounded-full bg-[#FFF8ED] px-3 py-1 text-xs font-semibold text-[#B87520]">
@@ -315,15 +319,17 @@ export const MarketRecommendationPage: React.FC<
           {/* Destination Selection */}
           <div>
             <span className="block text-xs font-semibold text-[#192C22]">
-              Candidate Destinations
+              Selling markets
             </span>
             <div className="mt-1.5 flex flex-wrap gap-2">
               {MARKETS.map((m) => {
-                const checked = selectedDestinations.includes(m);
+                const supported = !scenarioData || scenarioData.baseline.some(b => b.market === normalizeToBackendMarket(m));
+                const checked = supported && selectedDestinations.includes(m);
                 return (
                   <button
                     key={m}
                     type="button"
+                    disabled={!supported}
                     onClick={() => toggleDestination(m)}
                     aria-pressed={checked}
                     className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-2 text-xs font-semibold ${
@@ -337,7 +343,7 @@ export const MarketRecommendationPage: React.FC<
                     )}
                     <span>
                       {m}
-                      {m === originMarket ? ' (Local)' : ''}
+                      {!supported ? ' (no forecast)' : m === originMarket ? ' (local)' : ''}
                     </span>
                   </button>
                 );
@@ -430,11 +436,11 @@ export const MarketRecommendationPage: React.FC<
       <div className="card-surface overflow-hidden">
         <div className="flex items-center justify-between border-b border-[#192C22]/8 px-5 py-3.5">
           <h3 className="text-sm font-bold text-[#192C22]">
-            Ranked Destination Comparison
+            Revenue after transport
           </h3>
           <span className="inline-flex items-center gap-1.5 text-xs text-[#65756B]">
             <Truck className="h-3.5 w-3.5" />
-            Sorted descending by unrounded net revenue
+            Highest net revenue first
           </span>
         </div>
 
@@ -516,13 +522,14 @@ export const MarketRecommendationPage: React.FC<
 
       {/* Optional Redistribution Planner (Simulated) */}
       {redistTransfers.length > 0 && (
+<details className="card-surface"><summary>Explore redistribution options</summary>
         <div className="card-surface overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#192C22]/8 px-5 py-3.5">
             <h3 className="text-sm font-bold text-[#192C22]">
-              Optional Surplus-to-Deficit Redistribution Planner (Simulated)
+              Move surplus to markets with shortages
             </h3>
             <span className="text-[11px] text-[#65756B]">
-              Greedy lowest-transport-cost heuristic · Simulation only
+              Lowest transport cost first · Simulation only
             </span>
           </div>
           <div className="overflow-x-auto">
@@ -550,6 +557,7 @@ export const MarketRecommendationPage: React.FC<
             </table>
           </div>
         </div>
+</details>
       )}
 
       {/* Scope Disclaimer */}

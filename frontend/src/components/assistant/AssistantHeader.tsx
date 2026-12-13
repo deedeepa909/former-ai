@@ -7,11 +7,12 @@ import {
   RotateCcw,
   X,
 } from 'lucide-react';
-import { AnimatedLogo } from '@/components/brand/AnimatedLogo';
+import { AgriBot } from './AgriBot';
 import {
   AssistantLanguage,
   GeminiConnectionStatus,
 } from '@/context/AssistantContext';
+import { useLanguage } from '@/i18n/LanguageContext';
 
 interface AssistantHeaderProps {
   geminiStatus: GeminiConnectionStatus;
@@ -40,14 +41,15 @@ export const AssistantHeader: React.FC<AssistantHeaderProps> = ({
   onResetPosition,
   onPointerDownDrag,
 }) => {
+  const { t } = useLanguage();
   const statusLabel =
     geminiStatus === 'connected'
-      ? 'Gemini + RAG Active'
+      ? t('chat.geminiActive')
       : geminiStatus === 'not_configured'
-        ? 'Gemini Key Missing'
+        ? t('chat.localTools')
         : geminiStatus === 'checking'
-          ? 'Checking AI...'
-          : 'Backend Offline';
+          ? t('chat.checkingAi')
+          : t('chat.backendOffline');
 
   const statusDot =
     geminiStatus === 'connected'
@@ -62,10 +64,10 @@ export const AssistantHeader: React.FC<AssistantHeaderProps> = ({
       className="flex cursor-grab items-center justify-between gap-2 border-b border-[#192C22]/8 bg-white/75 px-3.5 py-3 backdrop-blur-md active:cursor-grabbing"
     >
       <div className="flex min-w-0 items-center gap-2.5">
-        <AnimatedLogo size={34} state={isThinking ? 'thinking' : 'idle'} />
+        <AgriBot compact size={38} state={isThinking ? 'thinking' : 'idle'} />
         <div className="min-w-0">
           <div className="truncate text-xs font-bold text-[#192C22]">
-            AgriPulse Assistant
+            {t('chat.title')}
           </div>
           <div className="flex items-center gap-1.5 text-[10px] font-medium text-[#65756B]">
             <span className={`h-1.5 w-1.5 rounded-full ${statusDot}`} />

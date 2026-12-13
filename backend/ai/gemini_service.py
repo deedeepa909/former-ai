@@ -22,6 +22,13 @@ def stream_gemini_response(
 ) -> Iterator[dict[str, Any]]:
     api_key, model = get_gemini_config()
 
+    if api_key:
+        try:
+            from google import genai
+            from google.genai import types
+        except (ImportError, OSError):
+            api_key = ""
+
     if not api_key:
         yield {
             "type": "meta",
@@ -55,30 +62,17 @@ def stream_gemini_response(
         )
 
         msg = (
-            "**Gemini API is not connected** (`GEMINI_API_KEY` is not set in `backend/.env`).\n\n"
-            "I cannot generate a Gemini AI narrative without credentials, so here are the "
-            "**verified deterministic calculations & RAG context** for your current view:\n\n"
-            f"{cp_line}\n"
-            f"{fc_line}\n"
-            f"{sd_line}\n"
-            f"{best_line}\n\n"
-            "Add your `GEMINI_API_KEY` to `backend/.env` and restart the FastAPI server to enable Gemini streaming."
+            "**Gemini API is not connected** · Local dashboard calculations\n\n"
+            f"{cp_line}\n{fc_line}\n{sd_line}\n{best_line}"
         )
         yield {"type": "token", "content": msg}
         yield {"type": "done"}
         return
 
     try:
-        from google import genai  # type: ignore
-        from google.genai import types  # type: ignore
 
-        client = genai.Client(api_key=api_key)
-        yield {
-            "type": "meta",
-            "gemini_connected": True,
-            "data_badge": f"Gemini ({model}) + RAG · Illustrative Demo Data",
-        }
-
+        client = genai.Client(api_key=api_key, http_options={"timeout": 10000})
+        received = False
         response_stream = client.models.generate_content_stream(
             model=model,
             contents=user_prompt,
@@ -92,15 +86,20 @@ def stream_gemini_response(
         for chunk in response_stream:
             text = getattr(chunk, "text", None)
             if text:
+                if not received:
+                    received = True
+                    yield {"type": "meta", "gemini_connected": True, "data_badge": "Gemini · Dashboard context"}
                 yield {"type": "token", "content": text}
 
+        if not received:
+            raise ValueError("Empty reply")
         yield {"type": "done"}
     except Exception as exc:
         err_text = str(exc)
         friendly = (
             "Gemini API quota limit reached. Please wait a moment and retry."
             if "429" in err_text or "quota" in err_text.lower()
-            else f"Gemini request failed: {err_text}"
+            else "External assistant unavailable. Try a live tomato or onion price query."
         )
         yield {
             "type": "meta",

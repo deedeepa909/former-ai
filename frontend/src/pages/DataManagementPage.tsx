@@ -174,12 +174,10 @@ export const DataManagementPage: React.FC<DataManagementPageProps> = ({
           </div>
           <div>
             <h2 className="text-sm font-bold text-[#192C22]">
-              Local-Only CSV Validation &amp; Preview
+              Import market data
             </h2>
             <p className="mt-0.5 text-xs text-[#192C22]/80">
-              Files are parsed strictly in browser memory using Papa Parse and
-              are never uploaded. Previewing a CSV never silently replaces the
-              dashboard demo dataset.
+              Preview stays in your browser. Import saves the data on the server and switches your dashboard to it.
             </p>
           </div>
         </div>
@@ -190,7 +188,7 @@ export const DataManagementPage: React.FC<DataManagementPageProps> = ({
             className="inline-flex items-center gap-1.5 rounded-full bg-[#174D35] px-4 py-2 text-xs font-semibold text-white hover:bg-[#103D29]"
           >
             <FileSpreadsheet className="h-3.5 w-3.5 text-[#FFE2AD]" />
-            Preview sample.csv
+            Try sample
           </AnimatedButton>
           <a
             href="./sample.csv"
@@ -198,7 +196,7 @@ export const DataManagementPage: React.FC<DataManagementPageProps> = ({
             className="inline-flex items-center gap-1.5 rounded-full border border-[#192C22]/15 bg-white px-4 py-2 text-xs font-semibold text-[#192C22] hover:bg-[#F7F9F5]"
           >
             <Download className="h-3.5 w-3.5" />
-            Download sample.csv
+            Download sample
           </a>
           {activeDatasetId !== 'bundled' && (
             <button
@@ -210,95 +208,11 @@ export const DataManagementPage: React.FC<DataManagementPageProps> = ({
               className="inline-flex items-center gap-1.5 rounded-full border border-[#DC5B52]/30 bg-white px-4 py-2 text-xs font-semibold text-[#DC5B52] hover:bg-[#FEF1F0]"
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              Reset to Bundled Dataset
+              Use historical data
             </button>
           )}
         </div>
       </AnimatedCard>
-
-      {/* Reproducible Synthetic Dataset Generator (Seeded) */}
-      <div className="card-surface flex flex-wrap items-center justify-between gap-3 border-[#C6E6D0] bg-[#EEF7F1]/55 p-4 text-xs">
-        <div>
-          <h3 className="text-sm font-bold text-[#192C22]">
-            Reproducible Synthetic Dataset Generator (2024–2025)
-          </h3>
-          <p className="mt-0.5 text-[#65756B]">
-            Generates 2 years of seeded daily Tomato &amp; Onion data (Davangere, Chikkamagalore, Mysore Bandipalya) with ~3% missing values &amp; ≤3-day forward-fill.
-          </p>
-          {synMeta && (
-            <p className="mt-1 font-semibold text-[#174D35]">
-              Generated {String(synMeta.total_rows)} rows (Seed {String(synMeta.seed)}, Imputed {String(synMeta.imputed_values ?? 0)}, Excluded {String(synMeta.excluded_rows ?? 0)}).
-            </p>
-          )}
-        </div>
-        <div className="flex items-center gap-2">
-          <label className="inline-flex items-center gap-1.5 font-semibold text-[#192C22]">
-            Seed:
-            <input
-              type="number"
-              value={synSeed}
-              onChange={(e) => setSynSeed(e.target.value)}
-              className="h-9 w-20 rounded-full border border-[#192C22]/15 bg-white px-3 text-xs font-bold tabular-nums"
-            />
-          </label>
-          <AnimatedButton
-            type="button"
-            onClick={handleGenerateSynthetic}
-            disabled={synGenerating}
-            className="rounded-full bg-[#174D35] px-4 py-2 text-xs font-semibold text-white hover:bg-[#103D29] disabled:opacity-60"
-          >
-            {synGenerating ? 'Generating...' : 'Generate & Use Synthetic'}
-          </AnimatedButton>
-        </div>
-      </div>
-
-      {/* Unit Standardization & Sample Datasets Strip */}
-      <div className="card-surface flex flex-wrap items-center justify-between gap-3 p-4 text-xs">
-        <div className="flex flex-wrap items-center gap-3">
-          <label className="inline-flex items-center gap-1.5 font-semibold text-[#192C22]">
-            Price Unit:
-            <select
-              value={priceUnit}
-              onChange={(e) => setPriceUnit(e.target.value as 'quintal' | 'per_kg' | 'per_tonne')}
-              className="rounded-full border border-[#192C22]/15 bg-[#F7F9F5] px-3 py-1 font-medium"
-            >
-              <option value="quintal">₹ / quintal (standard)</option>
-              <option value="per_kg">₹ / kg (×100)</option>
-              <option value="per_tonne">₹ / tonne (÷10)</option>
-            </select>
-          </label>
-          <label className="inline-flex items-center gap-1.5 font-semibold text-[#192C22]">
-            Arrival Unit:
-            <select
-              value={arrivalUnit}
-              onChange={(e) => setArrivalUnit(e.target.value as 'quintal' | 'tonnes' | 'kg')}
-              className="rounded-full border border-[#192C22]/15 bg-[#F7F9F5] px-3 py-1 font-medium"
-            >
-              <option value="quintal">quintals (standard)</option>
-              <option value="tonnes">tonnes (×10)</option>
-              <option value="kg">kg (÷100)</option>
-            </select>
-          </label>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="font-semibold text-[#65756B]">Test Samples:</span>
-          {[
-            ['valid_agricultural_data.csv', 'Valid CSV'],
-            ['missing_values_example.csv', 'Missing Values'],
-            ['duplicate_records_example.csv', 'Duplicates'],
-            ['unit_conversion_example.csv', 'Unit Conversion'],
-          ].map(([file, label]) => (
-            <a
-              key={file}
-              href={`./samples/${file}`}
-              download={file}
-              className="rounded-full border border-[#192C22]/12 bg-[#F7F9F5] px-2.5 py-1 text-[11px] font-semibold text-[#174D35] hover:bg-[#EEF7F1]"
-            >
-              {label}
-            </a>
-          ))}
-        </div>
-      </div>
 
       {/* Illustrated Drop Zone */}
       <AnimatedCard index={1} hoverLift={false}>
@@ -328,9 +242,7 @@ export const DataManagementPage: React.FC<DataManagementPageProps> = ({
             Drop a CSV file here, or browse from disk
           </h3>
           <p className="mt-1 max-w-md text-xs text-[#65756B]">
-            Supports quoted cells and skips empty lines. Maximum size 5 MB.
-            Rejects non-CSV extensions, malformed quotes, blank/duplicate
-            headers, inconsistent row widths, and empty datasets.
+            Up to 5 MB · Include date, market, commodity and modal price. Add arrival quantities if available.
           </p>
 
           <input
@@ -364,6 +276,94 @@ export const DataManagementPage: React.FC<DataManagementPageProps> = ({
         </div>
       </AnimatedCard>
 
+      {/* Unit Standardization & Sample Datasets Strip */}
+      <div className="card-surface flex flex-wrap items-center justify-between gap-3 p-4 text-xs">
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="inline-flex items-center gap-1.5 font-semibold text-[#192C22]">
+            Price Unit:
+            <select
+              value={priceUnit}
+              onChange={(e) => setPriceUnit(e.target.value as 'quintal' | 'per_kg' | 'per_tonne')}
+              className="rounded-full border border-[#192C22]/15 bg-[#F7F9F5] px-3 py-1 font-medium"
+            >
+              <option value="quintal">₹ / quintal (standard)</option>
+              <option value="per_kg">₹ / kg (×100)</option>
+              <option value="per_tonne">₹ / tonne (÷10)</option>
+            </select>
+          </label>
+          <label className="inline-flex items-center gap-1.5 font-semibold text-[#192C22]">
+            Arrival Unit:
+            <select
+              value={arrivalUnit}
+              onChange={(e) => setArrivalUnit(e.target.value as 'quintal' | 'tonnes' | 'kg')}
+              className="rounded-full border border-[#192C22]/15 bg-[#F7F9F5] px-3 py-1 font-medium"
+            >
+              <option value="quintal">quintals (standard)</option>
+              <option value="tonnes">tonnes (×10)</option>
+              <option value="kg">kg (÷100)</option>
+            </select>
+          </label>
+        </div>
+      </div>
+      <details className="card-surface">
+        <summary>Test files &amp; synthetic data</summary>
+        <div className="px-4 pb-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-semibold text-[#65756B]">Download examples</span>
+          {[
+            ['valid_agricultural_data.csv', 'Valid CSV'],
+            ['missing_values_example.csv', 'Missing Values'],
+            ['duplicate_records_example.csv', 'Duplicates'],
+            ['unit_conversion_example.csv', 'Unit Conversion'],
+          ].map(([file, label]) => (
+            <a
+              key={file}
+              href={`./samples/${file}`}
+              download={file}
+              className="rounded-full border border-[#192C22]/12 bg-[#F7F9F5] px-2.5 py-1 text-[11px] font-semibold text-[#174D35] hover:bg-[#EEF7F1]"
+            >
+              {label}
+            </a>
+          ))}
+        </div>
+      </div>
+      {/* Reproducible Synthetic Dataset Generator (Seeded) */}
+      <div className="card-surface flex flex-wrap items-center justify-between gap-3 border-[#C6E6D0] bg-[#EEF7F1]/55 p-4 text-xs">
+        <div>
+          <h3 className="text-sm font-bold text-[#192C22]">
+            Generate synthetic data (2024–2025)
+          </h3>
+          <p className="mt-0.5 text-[#65756B]">
+            Generates 2 years of seeded daily Tomato &amp; Onion data (Davangere, Chikkamagalore, Mysore Bandipalya) with ~3% missing values &amp; ≤3-day forward-fill.
+          </p>
+          {synMeta && (
+            <p className="mt-1 font-semibold text-[#174D35]">
+              Generated {String(synMeta.total_rows)} rows (Seed {String(synMeta.seed)}, Imputed {String(synMeta.imputed_values ?? 0)}, Excluded {String(synMeta.excluded_rows ?? 0)}).
+            </p>
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          <label className="inline-flex items-center gap-1.5 font-semibold text-[#192C22]">
+            Seed:
+            <input
+              type="number"
+              value={synSeed}
+              onChange={(e) => setSynSeed(e.target.value)}
+              className="h-9 w-20 rounded-full border border-[#192C22]/15 bg-white px-3 text-xs font-bold tabular-nums"
+            />
+          </label>
+          <AnimatedButton
+            type="button"
+            onClick={handleGenerateSynthetic}
+            disabled={synGenerating}
+            className="rounded-full bg-[#174D35] px-4 py-2 text-xs font-semibold text-white hover:bg-[#103D29] disabled:opacity-60"
+          >
+            {synGenerating ? 'Generating...' : 'Generate & Use Synthetic'}
+          </AnimatedButton>
+        </div>
+      </div>
+
+      </details>
       {/* Validation Error State */}
       <AnimatePresence>
         {error && (
@@ -575,7 +575,7 @@ export const DataManagementPage: React.FC<DataManagementPageProps> = ({
                 Active Dataset: {importResult.dataset_id}
               </span>
               <h3 className="mt-1.5 text-sm font-bold text-[#192C22]">
-                Cleaned &amp; Normalized in SQLite ({importResult.accepted_rows} / {importResult.total_rows} rows accepted)
+                Import summary ({importResult.accepted_rows} / {importResult.total_rows} rows accepted)
               </h3>
             </div>
             <a
@@ -597,8 +597,9 @@ export const DataManagementPage: React.FC<DataManagementPageProps> = ({
               <p className="font-bold text-[#DC5B52]">{importResult.rejected_rows}</p>
             </div>
             <div className="rounded-xl bg-white p-2.5">
-              <p className="text-[#65756B]">Missing Arrivals</p>
+              <p className="text-[#65756B]">Missing Arrivals (raw)</p>
               <p className="font-bold text-[#B87520]">{importResult.missing_values}</p>
+              <p>Prices filled (≤3 days) · {importResult.imputed_prices ?? '—'}</p>
             </div>
             <div className="rounded-xl bg-white p-2.5">
               <p className="text-[#65756B]">Duplicates Removed</p>

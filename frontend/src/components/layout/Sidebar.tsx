@@ -12,6 +12,7 @@ import {
 import { AgriPulseLogo, RollingFieldIllustration } from '@/components/common/BrandAssets';
 import { NAV_ITEMS } from '@/data/demoData';
 import { NavPageId } from '@/types/market';
+import { useLanguage } from '@/i18n/LanguageContext';
 
 interface SidebarProps {
   activePage: NavPageId;
@@ -36,6 +37,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onClose,
 }) => {
   const prefersReduced = useReducedMotion();
+  const { t } = useLanguage();
+  const navKeyMap: Record<NavPageId, string> = {
+    overview: 'nav.overview',
+    'data-management': 'nav.dataManagement',
+    'price-forecasting': 'nav.priceForecasting',
+    'supply-demand': 'nav.supplyDemand',
+    'market-recommendation': 'nav.marketRecommendation',
+    'what-if': 'nav.whatIf',
+  };
 
   return (
     <AnimatePresence>
@@ -60,7 +70,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             className="fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-[#192C22]/8 bg-white/95 shadow-xl backdrop-blur-md lg:z-30 lg:shadow-none"
           >
             <div className="flex items-center justify-between gap-2 border-b border-[#192C22]/6 px-4 py-4">
-              <AgriPulseLogo />
+              <a href="#home" aria-label="Back to AgriPulse home"><AgriPulseLogo /></a>
               <button
                 type="button"
                 onClick={onClose}
@@ -111,7 +121,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       strokeWidth={1.9}
                     />
                     <span className="relative z-10 leading-snug">
-                      {item.label}
+                      {t(navKeyMap[item.id] ?? 'nav.overview')}
                     </span>
                   </button>
                 );

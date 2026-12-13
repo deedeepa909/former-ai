@@ -92,11 +92,38 @@ def market_prices(commodity:str='Tomato'):
         if not item or time.monotonic()-item[0]>=900:
             try:
                 rows=load(crop,key)
-                item=cache[crop]=(time.monotonic(),datetime.now(IST).isoformat(timespec='seconds'),rows)
+                if rows:
+                    item=cache[crop]=(time.monotonic(),datetime.now(IST).isoformat(timespec='seconds'),rows)
+                else:
+                    from services.market_history import get_latest_cached_snapshots
+                    cached_rows, cached_at = get_latest_cached_snapshots(state='Karnataka', limit=500)
+                    matched = [
+                        dict(market=r['market'], matched_market=aliases.get(norm(r['market'])),
+                             variety=r.get('variety'), grade=r.get('grade'),
+                             report_date=r['report_date'], modal_price=r['modal_price'])
+                        for r in cached_rows if crop.lower() in str(r.get('commodity', '')).lower()
+                    ]
+                    if matched:
+                        item=(time.monotonic(), cached_at or datetime.now(IST).isoformat(timespec='seconds'), matched)
+                        fallback=True
+                    elif not item:
+                        item=(time.monotonic(), datetime.now(IST).isoformat(timespec='seconds'), [])
             except (FeedError,httpx.HTTPError,ValueError,KeyError,TypeError,AttributeError) as exc:
-                if not item or time.monotonic()-item[0]>86400:
+                from services.market_history import get_latest_cached_snapshots
+                cached_rows, cached_at = get_latest_cached_snapshots(state='Karnataka', limit=500)
+                matched = [
+                    dict(market=r['market'], matched_market=aliases.get(norm(r['market'])),
+                         variety=r.get('variety'), grade=r.get('grade'),
+                         report_date=r['report_date'], modal_price=r['modal_price'])
+                    for r in cached_rows if crop.lower() in str(r.get('commodity', '')).lower()
+                ]
+                if matched:
+                    item=(time.monotonic(), cached_at or datetime.now(IST).isoformat(timespec='seconds'), matched)
+                    fallback=True
+                elif not item or time.monotonic()-item[0]>86400:
                     raise HTTPException(502,reason(exc)) from None
-                fallback=True
+                else:
+                    fallback=True
     today=datetime.now(IST).date().isoformat()
     latest={}
     for row in item[2]:

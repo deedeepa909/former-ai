@@ -10,25 +10,20 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { MARKETS } from '../../data/demoData';
-import { Commodity, Market } from '../../types/market';
+
+import { Market } from '../../types/market';
 import { formatINR } from '../../utils/formatters';
-import { getModalPrice } from '../../utils/marketCalculations';
+
 
 interface MarketPriceComparisonChartProps {
-  commodity: Commodity;
+  data: {market:Market; price:number; date:string}[];
   selectedMarket: Market;
   height?: number;
 }
 
 export const MarketPriceComparisonChart: React.FC<
   MarketPriceComparisonChartProps
-> = ({ commodity, selectedMarket, height = 230 }) => {
-  const data = MARKETS.map((market) => ({
-    market,
-    price: getModalPrice(commodity, market),
-  }));
-
+> = ({ data, selectedMarket, height = 230 }) => {
   const maxPrice = Math.max(...data.map((d) => d.price));
 
   return (
@@ -58,7 +53,7 @@ export const MarketPriceComparisonChart: React.FC<
             domain={[0, Math.ceil((maxPrice + 450) / 500) * 500]}
             tickFormatter={(v: number) => `₹${v.toLocaleString('en-IN')}`}
           />
-          <Tooltip
+          <Tooltip labelFormatter={(label) => label + " · " + (data.find(r=>r.market===label)?.date ?? "")}
             cursor={{ fill: 'rgba(23,77,53,0.04)' }}
             contentStyle={{
               backgroundColor: 'rgba(255,255,255,0.96)',
@@ -70,7 +65,7 @@ export const MarketPriceComparisonChart: React.FC<
             }}
             formatter={(value: unknown) => [
               typeof value === 'number' ? `${formatINR(value)} / q` : '—',
-              `${commodity} Modal Price`,
+              `Modal price`,
             ]}
           />
           <Bar dataKey="price" radius={[12, 12, 4, 4]} animationDuration={700}>

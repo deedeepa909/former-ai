@@ -30,7 +30,8 @@ export const PriceTrendChart: React.FC<PriceTrendChartProps> = ({
     <div className="w-full" style={{ height }}>
       <ResponsiveContainer width="100%" height="100%">
         <ComposedChart
-          data={data}
+          data={data.map(point => ({ ...point, range: point.intervalLow != null && point.intervalHigh != null
+            ? [point.intervalLow, point.intervalHigh] : null }))}
           margin={{ top: 12, right: 14, left: 4, bottom: 4 }}
         >
           <defs>
@@ -60,7 +61,7 @@ export const PriceTrendChart: React.FC<PriceTrendChartProps> = ({
             tickLine={false}
             axisLine={false}
             width={62}
-            domain={['dataMin - 120', 'dataMax + 120']}
+            domain={[(min:number) => Math.max(0,min-120), 'dataMax + 120']}
             tickFormatter={(v: number) => `₹${v.toLocaleString('en-IN')}`}
           />
           <Tooltip
@@ -72,10 +73,11 @@ export const PriceTrendChart: React.FC<PriceTrendChartProps> = ({
               fontSize: '12px',
             }}
             formatter={(value: unknown, name: string) => {
+              if (Array.isArray(value)) return [value.map(v=>formatINR(v)).join(' – '), '95% range'];
               if (typeof value !== 'number') return ['—', name];
               const label =
                 name === 'historicalPrice'
-                  ? 'Observed History'
+                  ? 'Price history'
                   : name === 'forecastPrice'
                     ? 'Model Forecast'
                     : name === 'naivePrice'
@@ -107,8 +109,8 @@ export const PriceTrendChart: React.FC<PriceTrendChartProps> = ({
           {hasInterval && (
             <Area
               type="monotone"
-              dataKey="intervalHigh"
-              name="intervalHigh"
+              dataKey="range"
+              name="range"
               stroke="none"
               fill="#FFE2AD"
               fillOpacity={0.32}

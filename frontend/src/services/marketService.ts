@@ -139,9 +139,10 @@ export interface LiveBoardResponse {
   source: string;
   resource_id: string;
   state: string;
-  connection_status: 'connected' | 'cached' | 'historical';
+  connection_status: 'connected' | 'cached' | 'historical' | 'no_reports';
   cached: boolean;
   is_live?: boolean;
+  refresh_in_progress?: boolean;
   fetched_at: string;
   latest_report_date: string | null;
   total_records: number;

@@ -5,6 +5,7 @@ import {
   CommodityCategoryFilter,
   MarketSortBy,
 } from '@/hooks/useMarketFilters';
+import { useLanguage } from '@/i18n/LanguageContext';
 
 interface MarketFiltersProps {
   searchCommodity: string;
@@ -55,6 +56,15 @@ export const MarketFilters: React.FC<MarketFiltersProps> = ({
   onClearFilters,
   onDropdownActiveChange,
 }) => {
+  const { t } = useLanguage();
+  const chipKeyMap: Record<CommodityCategoryFilter, string> = {
+    'All Commodities': 'board.allCommodities',
+    Vegetables: 'board.vegetables',
+    Fruits: 'board.fruits',
+    Grains: 'board.grains',
+    Pulses: 'board.pulses',
+    Spices: 'board.spices',
+  };
   const hasFilters =
     Boolean(searchCommodity) ||
     Boolean(searchMarket) ||
@@ -83,7 +93,7 @@ export const MarketFilters: React.FC<MarketFiltersProps> = ({
                     : 'border border-[#192C22]/10 bg-white/80 text-[#192C22]/80 hover:bg-[#FFF8ED]'
                 }`}
               >
-                {chip}
+                {t(chipKeyMap[chip] ?? 'board.allCommodities')}
               </button>
             );
           })}

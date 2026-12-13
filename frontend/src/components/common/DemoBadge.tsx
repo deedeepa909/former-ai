@@ -2,28 +2,13 @@ import React from 'react';
 import { BrainCircuit, Database } from 'lucide-react';
 import { useLiveMarketStatusSnapshot } from '@/services/liveMarketStatusStore';
 import { formatISTTimestamp } from '@/utils/formatters';
+import { useLanguage } from '@/i18n/LanguageContext';
 
 interface DemoBadgeProps {
   compact?: boolean;
   className?: string;
   datasetId?: string;
   importedDatasetLabel?: string | null;
-}
-
-function getDatasetLabel(
-  datasetId?: string,
-  importedDatasetLabel?: string | null
-): { label: string; isSynthetic: boolean } {
-  if (datasetId === 'synthetic') {
-    return { label: 'Synthetic Dataset', isSynthetic: true };
-  }
-  if (datasetId && datasetId !== 'bundled' && datasetId !== 'historical') {
-    return {
-      label: importedDatasetLabel ? `Imported: ${importedDatasetLabel}` : 'Imported Dataset',
-      isSynthetic: false,
-    };
-  }
-  return { label: 'Historical Dataset', isSynthetic: false };
 }
 
 export const DemoBadge: React.FC<DemoBadgeProps> = ({
@@ -33,7 +18,22 @@ export const DemoBadge: React.FC<DemoBadgeProps> = ({
   importedDatasetLabel = null,
 }) => {
   const live = useLiveMarketStatusSnapshot();
-  const dataset = getDatasetLabel(datasetId, importedDatasetLabel);
+  const { t } = useLanguage();
+
+  const dataset = (() => {
+    if (datasetId === 'synthetic') {
+      return { label: t('header.syntheticDataset'), isSynthetic: true };
+    }
+    if (datasetId && datasetId !== 'bundled' && datasetId !== 'historical') {
+      return {
+        label: importedDatasetLabel
+          ? `${t('header.importedDataset')}: ${importedDatasetLabel}`
+          : t('header.importedDataset'),
+        isSynthetic: false,
+      };
+    }
+    return { label: t('header.historicalDataset'), isSynthetic: false };
+  })();
 
   const govBadge = (() => {
     switch (live.status) {
@@ -44,8 +44,8 @@ export const DemoBadge: React.FC<DemoBadgeProps> = ({
           pulse: true,
           label:
             live.recordCount > 0
-              ? `AGMARKNET Connected · ${live.recordCount}`
-              : 'AGMARKNET Connected',
+              ? `${t('header.agmarknetConnected')} · ${live.recordCount}`
+              : t('header.agmarknetConnected'),
         };
       case 'cached':
         return {
@@ -54,37 +54,44 @@ export const DemoBadge: React.FC<DemoBadgeProps> = ({
           pulse: false,
           label:
             live.recordCount > 0
-              ? `Cached Market Data · ${live.recordCount}`
-              : 'Cached Market Data',
+              ? `${t('header.cachedMarketData')} · ${live.recordCount}`
+              : t('header.cachedMarketData'),
         };
       case 'historical':
         return {
           cls: 'border-[#F4A340]/45 bg-[#FFF8ED] text-[#658000]',
           dot: 'bg-[#658000]',
           pulse: false,
-          label: 'Historical (Not Live)',
+          label: t('header.historicalNotLive'),
+        };
+      case 'no_reports':
+        return {
+          cls: 'border-[#FFE2AD] bg-[#FFF8ED] text-[#B87520]',
+          dot: 'bg-[#B87520]',
+          pulse: false,
+          label: 'No Reports Today',
         };
       case 'loading':
         return {
           cls: 'border-[#FFE2AD] bg-[#FFF8ED] text-[#B87520]',
           dot: 'bg-[#F4A340]',
           pulse: true,
-          label: 'Connecting AGMARKNET...',
+          label: t('header.connectingAgmarknet'),
         };
       default:
         return {
           cls: 'border-[#F7C6C2] bg-[#FEF1F0] text-[#DC5B52]',
           dot: 'bg-[#DC5B52]',
           pulse: false,
-          label: 'Government Feed Unavailable',
+          label: t('header.govFeedUnavailable'),
         };
     }
   })();
 
   const govTooltip = [
     live.statusMessage,
-    live.latestReportDate ? `Report: ${live.latestReportDate}` : null,
-    live.fetchedAt ? `Refreshed: ${formatISTTimestamp(live.fetchedAt)}` : null,
+    live.latestReportDate ? `${t('board.latestReport')}: ${live.latestReportDate}` : null,
+    live.fetchedAt ? `${t('board.lastRefreshed')}: ${formatISTTimestamp(live.fetchedAt)}` : null,
   ]
     .filter(Boolean)
     .join(' · ');
@@ -92,10 +99,9 @@ export const DemoBadge: React.FC<DemoBadgeProps> = ({
   return (
     <div
       role="status"
-      aria-label={`${govBadge.label} | ${dataset.label} | ML Forecast Historical Model`}
+      aria-label={`${govBadge.label} | ${dataset.label} | ${t('header.mlForecastBadge')}`}
       className={`inline-flex flex-wrap items-center gap-1.5 ${className}`}
     >
-      {/* 1. Government API Status */}
       <span
         title={govTooltip}
         className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${govBadge.cls}`}
@@ -111,9 +117,8 @@ export const DemoBadge: React.FC<DemoBadgeProps> = ({
         <span className="truncate">{govBadge.label}</span>
       </span>
 
-      {/* 2. Analytics Dataset Indicator */}
       <span
-        title={`Active analytics dataset: ${dataset.label}`}
+        title={dataset.label}
         className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
           dataset.isSynthetic
             ? 'border-[#FFE2AD] bg-[#FFF8ED] text-[#B87520]'
@@ -124,14 +129,12 @@ export const DemoBadge: React.FC<DemoBadgeProps> = ({
         <span className="truncate">{dataset.label}</span>
       </span>
 
-      {/* 3. Forecast Indicator */}
       {!compact && (
         <span
-          title="Price forecasts are modeled estimates from historical data, separate from live AGMARKNET reports"
           className="hidden items-center gap-1 rounded-full border border-[#192C22]/10 bg-[#F5F8F5] px-2.5 py-0.5 text-[11px] font-medium text-[#65756B] xl:inline-flex"
         >
           <BrainCircuit className="h-3 w-3 shrink-0 text-[#247A4B]" />
-          <span>ML Forecast · Historical Model</span>
+          <span>{t('header.mlForecastBadge')}</span>
         </span>
       )}
     </div>

@@ -1,4 +1,5 @@
-import React, { createContext, useContext, useState } from 'react';
+import React, { createContext, useContext, useEffect, useState } from 'react';
+import { useLanguage } from '@/i18n/LanguageContext';
 import {
   Commodity,
   CsvPreviewResult,
@@ -86,6 +87,8 @@ interface AssistantContextValue {
   setIsThinking: React.Dispatch<React.SetStateAction<boolean>>;
   geminiStatus: GeminiConnectionStatus;
   setGeminiStatus: React.Dispatch<React.SetStateAction<GeminiConnectionStatus>>;
+  autoStartVoice: boolean;
+  setAutoStartVoice: React.Dispatch<React.SetStateAction<boolean>>;
   clearConversation: () => void;
 }
 
@@ -98,14 +101,20 @@ export const AssistantProvider: React.FC<{
   actions: DashboardActions;
   children: React.ReactNode;
 }> = ({ dashboard, actions, children }) => {
+  const { language: appLanguage } = useLanguage();
   const [isOpen, setIsOpen] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
   const [isMinimized, setIsMinimized] = useState(false);
-  const [language, setLanguage] = useState<AssistantLanguage>('auto');
+  const [language, setLanguage] = useState<AssistantLanguage>(appLanguage);
   const [messages, setMessages] = useState<ChatMessageItem[]>([]);
   const [isThinking, setIsThinking] = useState(false);
   const [geminiStatus, setGeminiStatus] =
     useState<GeminiConnectionStatus>('checking');
+  const [autoStartVoice, setAutoStartVoice] = useState(false);
+
+  useEffect(() => {
+    setLanguage(appLanguage);
+  }, [appLanguage]);
 
   const clearConversation = () => {
     setMessages([]);
@@ -130,6 +139,8 @@ export const AssistantProvider: React.FC<{
         setIsThinking,
         geminiStatus,
         setGeminiStatus,
+        autoStartVoice,
+        setAutoStartVoice,
         clearConversation,
       }}
     >

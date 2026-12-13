@@ -8,16 +8,13 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import { EXPECTED_ARRIVALS_Q, BASE_DEMAND_Q } from '../data/demoData';
-import { ML_SUPPORTED_MARKETS, normalizeToBackendMarket } from '../services/marketService';
 import {
   analyzeSupplyDemand,
   deleteSavedScenario,
   listSavedScenarios,
   MarketBalanceResult,
-  postScenario,
   SavedScenarioItem,
   saveScenarioRecord,
-  ScenarioResponse,
 } from '../services/scenarioService';
 import { SimulationComparisonChart } from '../components/charts/SimulationComparisonChart';
 import { StatusPill } from '../components/common/StatusPill';
@@ -58,9 +55,7 @@ export const WhatIfSimulationPage: React.FC<WhatIfSimulationPageProps> = ({
   const arrivalsDeltaPct = controlledArr ?? localArr;
   const demandDeltaPct = controlledDem ?? localDem;
   const [freeStorageQ, setFreeStorageQ] = useState<number>(100);
-  const [backendScenario, setBackendScenario] = useState<ScenarioResponse | null>(null);
   const [simBalance, setSimBalance] = useState<MarketBalanceResult | null>(null);
-  const [scenarioError, setScenarioError] = useState<string | null>(null);
   const [scenarioName, setScenarioName] = useState<string>('Monsoon Arrival Shock');
   const [savedScenarios, setSavedScenarios] = useState<SavedScenarioItem[]>([]);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
@@ -143,43 +138,8 @@ export const WhatIfSimulationPage: React.FC<WhatIfSimulationPageProps> = ({
 
   useEffect(() => {
     const controller = new AbortController();
+    setSimBalance(null);
     const timer = window.setTimeout(() => {
-      const targetBackend = normalizeToBackendMarket(market);
-      const inputs = Object.fromEntries(
-        ML_SUPPORTED_MARKETS.map((m) => [
-          m,
-          {
-            arrivals: EXPECTED_ARRIVALS_Q[commodity][m],
-            demand: BASE_DEMAND_Q,
-            free_storage: freeStorageQ,
-            transport: 50,
-            arrival_change_pct: !targetBackend || targetBackend === m ? arrivalsDeltaPct : 0,
-            demand_change_pct: !targetBackend || targetBackend === m ? demandDeltaPct : 0,
-          },
-        ])
-      ) as Record<(typeof ML_SUPPORTED_MARKETS)[number], {
-        arrivals: number;
-        demand: number;
-        free_storage: number;
-        transport: number;
-        arrival_change_pct: number;
-        demand_change_pct: number;
-      }>;
-
-      void postScenario(
-        { commodity, day: 1, quantity: 10, model: 'ARIMA', inputs },
-        controller.signal
-      ).then((res) => {
-        if (controller.signal.aborted) return;
-        if (res.ok) {
-          setBackendScenario(res.data);
-          setScenarioError(null);
-        } else if (res.reason !== 'canceled') {
-          setBackendScenario(null);
-          setScenarioError(res.message);
-        }
-      });
-
       const baseArr = EXPECTED_ARRIVALS_Q[commodity][market];
       const simArr = baseArr * (1 + arrivalsDeltaPct / 100);
       const simDem = BASE_DEMAND_Q * (1 + demandDeltaPct / 100);
@@ -249,7 +209,7 @@ export const WhatIfSimulationPage: React.FC<WhatIfSimulationPageProps> = ({
   const scenarios = [
     {
       id: 'A',
-      title: 'Scenario A: Arrivals +30%',
+      title: 'Arrivals +30%',
       desc: 'Multiple produce crates arrive at the mandi while demand stays unchanged.',
       Icon: Boxes,
       arr: 30,
@@ -257,7 +217,7 @@ export const WhatIfSimulationPage: React.FC<WhatIfSimulationPageProps> = ({
     },
     {
       id: 'B',
-      title: 'Scenario B: Demand +20%',
+      title: 'Demand +20%',
       desc: 'Retail & wholesale buying increases while arrivals stay at baseline.',
       Icon: ShoppingBag,
       arr: 0,
@@ -265,7 +225,7 @@ export const WhatIfSimulationPage: React.FC<WhatIfSimulationPageProps> = ({
     },
     {
       id: 'C',
-      title: 'Scenario C: Both (+30% / +20%)',
+      title: 'Both (+30% / +20%)',
       desc: 'Combined arrival surge and stronger market demand occur together.',
       Icon: Layers,
       arr: 30,
@@ -287,12 +247,10 @@ export const WhatIfSimulationPage: React.FC<WhatIfSimulationPageProps> = ({
           </div>
           <div>
             <p className="text-sm font-bold text-[#192C22]">
-              This simulation does not predict prices.
+              What changes for {commodity} in {market}?
             </p>
             <p className="text-xs text-[#192C22]/80">
-              Adjustments apply to original {commodity} baseline values in{' '}
-              {market} (stocks stay fixed at {original.openingStock} q opening /{' '}
-              {original.targetClosingStock} q closing).
+              This tests supply and demand, not prices. Sample opening and closing stock stay at {original.openingStock} q each.
             </p>
           </div>
         </div>
@@ -328,7 +286,7 @@ export const WhatIfSimulationPage: React.FC<WhatIfSimulationPageProps> = ({
                           : 'bg-[#FFF8ED] text-[#B87520]'
                       }`}
                     >
-                      Preset {sc.id}
+                      Scenario {sc.id}
                     </span>
                     <h3 className="mt-2 text-sm font-bold text-[#192C22]">
                       {sc.title}
@@ -353,7 +311,7 @@ export const WhatIfSimulationPage: React.FC<WhatIfSimulationPageProps> = ({
         })}
       </section>
 
-      {/* Independent Shock Sliders & Reset */}
+      {/* Adjust the scenario & Reset */}
       <AnimatedCard
         index={2}
         hoverLift={false}
@@ -363,7 +321,7 @@ export const WhatIfSimulationPage: React.FC<WhatIfSimulationPageProps> = ({
           <div className="flex items-center gap-2">
             <SlidersHorizontal className="h-4.5 w-4.5 text-[#174D35]" />
             <h2 className="text-base font-bold text-[#192C22]">
-              Independent Shock Sliders
+              Adjust the scenario
             </h2>
           </div>
 
@@ -619,47 +577,24 @@ export const WhatIfSimulationPage: React.FC<WhatIfSimulationPageProps> = ({
         {simBalance && (
           <div className="flex flex-wrap items-center gap-2">
             <span className="rounded-full bg-[#174D35] px-2.5 py-0.5 font-semibold text-[#FFE2AD]">
-              Storage-Aware Status: {simBalance.status}
+              {simBalance.status}
             </span>
             <span className="text-[#192C22]">
               Storable Surplus: <strong>{simBalance.storable_surplus_q} q</strong> ·
               Uncovered Excess: <strong className="text-[#DC5B52]">{simBalance.excess_beyond_capacity_q} q</strong> ·
               Shortage: <strong className="text-[#B87520]">{simBalance.shortage_q} q</strong> ·
-              Storage Utilization: <strong>{simBalance.storage_utilization_pct}%</strong>
+              Free capacity used: <strong>{simBalance.storage_utilization_pct}%</strong>
             </span>
           </div>
         )}
-        {backendScenario ? (
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <span className="rounded-full bg-[#EEF7F1] px-2.5 py-0.5 font-semibold text-[#174D35]">
-                Backend POST /scenario Connected
-              </span>
-              <span className="ml-2 text-[#192C22]">
-                {(() => {
-                  const target = normalizeToBackendMarket(market) ?? 'Davangere';
-                  const baseRow = backendScenario.baseline.find((r) => r.market === target);
-                  const simRow = backendScenario.scenario.find((r) => r.market === target);
-                  if (!baseRow || !simRow) return backendScenario.assumptions;
-                  return `${target} (${simRow.date}): Baseline ${baseRow.status} (excess ${baseRow.excess_q} q / shortage ${baseRow.shortage_q} q) → Simulated ${simRow.status} (excess ${simRow.excess_q} q / shortage ${simRow.shortage_q} q) · Free storage: ${freeStorageQ} q.`;
-                })()}
-              </span>
-            </div>
-          </div>
-        ) : (
-          <span className="text-[#65756B]">
-            {scenarioError
-              ? `Backend /scenario offline (${scenarioError}). Showing local stock-balance simulation.`
-              : 'Syncing scenario with POST /scenario...'}
-          </span>
-        )}
+        {!simBalance && <p>Storage breakdown unavailable. The summary uses the values above.</p>}
       </div>
 
       {/* Reproducible Scenario Save / Load / Export / Compare */}
       <div className="card-surface space-y-3 p-4 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-bold text-[#192C22]">
-            Reproducible Saved Scenarios (SQLite)
+            Saved scenarios
           </h3>
           {saveMessage && <span className="font-semibold text-[#174D35]">{saveMessage}</span>}
         </div>

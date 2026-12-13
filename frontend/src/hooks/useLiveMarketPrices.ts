@@ -11,6 +11,7 @@ export type BoardConnectionStatus =
   | 'connected'
   | 'cached'
   | 'historical'
+  | 'no_reports'
   | 'offline'
   | 'unconfigured'
   | 'unavailable';
@@ -24,6 +25,7 @@ export function useLiveMarketPrices() {
   const [statusMessage, setStatusMessage] = useState<string>('Connecting to AGMARKNET...');
   const [isRefreshing, setIsRefreshing] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
+  const bgFollowupRef = useRef<number | null>(null);
 
   const load = useCallback(async (forceRefresh = false, mode: 'live' | 'historical' = 'live') => {
     abortRef.current?.abort();
@@ -48,13 +50,22 @@ export function useLiveMarketPrices() {
         setStatusMessage(
           `Historical Market Prices (Not Live) — Archive up to ${rest.latest_report_date ?? '2024-12-31'}`
         );
+      } else if (rest.connection_status === 'no_reports' || recs.length === 0) {
+        setStatus('no_reports');
+        setStatusMessage('No government mandi reports published yet for this filter today');
       } else {
         setStatus(rest.cached ? 'cached' : 'connected');
         setStatusMessage(
           rest.cached
-            ? `Cached Data — Report date ${rest.latest_report_date ?? 'N/A'}`
-            : 'Connected — Latest reports available'
+            ? `Cached Market Data — Report date ${rest.latest_report_date ?? 'N/A'}`
+            : 'AGMARKNET Connected — Latest reports available'
         );
+      }
+      if (rest.refresh_in_progress && !bgFollowupRef.current) {
+        bgFollowupRef.current = window.setTimeout(() => {
+          bgFollowupRef.current = null;
+          void load(false, 'live');
+        }, 8000);
       }
       return;
     }
